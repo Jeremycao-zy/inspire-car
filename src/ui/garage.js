@@ -23,6 +23,16 @@ import { mountWheelWarehouse } from './wheelWarehouse.js';
 import { createForum, createNews } from './community.js';
 import './garage.css';
 import { complianceBadge } from './compliance.js';
+import {
+  ICON_GARAGE,
+  ICON_WHEELS,
+  ICON_FORUM,
+  ICON_NEWS,
+  ICON_PLUS,
+  ICON_LAYERS,
+  ICON_SUBSCRIBE,
+  ICON_LOGIN,
+} from './icons.js';
 import logoWordmarkUrl from '../assets/logo-wordmark-white.png';
 
 /**
@@ -547,7 +557,12 @@ function createEmptyState(onNew) {
     }),
     el('h3', { class: 'garage-empty__title' }, '还没有改装方案'),
     el('p', { class: 'garage-empty__hint' }, '上传照片，开始改装'),
-    el('button', { class: 'gb-btn primary', onClick: onNew }, '新建方案')
+    el(
+      'button',
+      { class: 'gb-btn primary', onClick: onNew },
+      el('span', { class: 'gb-btn__icon', html: ICON_PLUS }),
+      '新建方案'
+    )
   );
 }
 
@@ -624,6 +639,7 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
             title: '登录 / 注册',
             onClick: () => onLogin?.(),
           },
+          el('span', { class: 'garage-login-icon', html: ICON_LOGIN }),
           '登录'
         )
       );
@@ -638,12 +654,7 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
       title: '查看订阅方案',
       onClick: () => openPricingModal(),
     },
-    el('img', {
-      class: 'garage-subscribe-icon',
-      src: '/icons/subscribe-car.png',
-      alt: '',
-      'aria-hidden': 'true',
-    }),
+    el('span', { class: 'garage-subscribe-icon', html: ICON_SUBSCRIBE }),
     '订阅方案'
   );
 
@@ -674,8 +685,18 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
       el(
         'div',
         { class: 'garage-hero__actions' },
-        el('button', { class: 'gb-btn primary', onClick: () => onEnter?.(null) }, '新建方案'),
-        el('button', { class: 'gb-btn ghost', onClick: () => $('#garage-grid')?.scrollIntoView({ behavior: 'smooth' }) }, '查看方案')
+        el(
+          'button',
+          { class: 'gb-btn primary', onClick: () => onEnter?.(null) },
+          el('span', { class: 'gb-btn__icon', html: ICON_PLUS }),
+          '新建方案'
+        ),
+        el(
+          'button',
+          { class: 'gb-btn ghost', onClick: () => $('#garage-grid')?.scrollIntoView({ behavior: 'smooth' }) },
+          el('span', { class: 'gb-btn__icon', html: ICON_LAYERS }),
+          '查看方案'
+        )
       )
     ),
     el(
@@ -699,10 +720,10 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
    * 用户要的是「并行的二级页面」，不是把功能全堆在一个长首页里往下滑，
    * 所以这里做 sticky 吸顶导航 + 4 个互斥显示的页面容器。 */
   const PAGES = [
-    { id: 'garage', label: '车库' },
-    { id: 'wheels', label: '轮毂' },
-    { id: 'forum', label: '论坛' },
-    { id: 'news', label: '资讯' },
+    { id: 'garage', label: '车库', icon: ICON_GARAGE },
+    { id: 'wheels', label: '轮毂', icon: ICON_WHEELS },
+    { id: 'forum', label: '论坛', icon: ICON_FORUM },
+    { id: 'news', label: '资讯', icon: ICON_NEWS },
   ];
   const navItems = new Map();
   const nav = el('nav', { class: 'garage-nav', 'aria-label': '车库分页导航' });
@@ -716,6 +737,7 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
         'aria-selected': 'false',
         onClick: () => setPage(p.id),
       },
+      el('span', { class: 'garage-nav__icon', html: p.icon }),
       p.label
     );
     navItems.set(p.id, btn);

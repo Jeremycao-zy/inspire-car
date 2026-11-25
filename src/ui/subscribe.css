@@ -337,13 +337,16 @@
 .garage-subscribe-btn:active {
   transform: translateY(0);
 }
-/* 小车剪影（用户的车）：原 PNG 近乎纯黑，用 filter 反成白色剪影（轻辉光） */
+/* 线性订阅图标：随按钮 currentColor 走，深色白 / 浅色灰自动适配（原 PNG 靠 filter 染白，浅色底上隐形） */
 .garage-subscribe-btn .garage-subscribe-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.garage-subscribe-btn .garage-subscribe-icon svg {
+  width: 18px;
+  height: 18px;
   display: block;
-  width: 34px;
-  height: auto;
-  filter: brightness(0) invert(1) drop-shadow(0 0 4px rgba(255, 255, 255, 0.5));
-  opacity: 0.95;
 }
 
 /* 窄屏适配 */

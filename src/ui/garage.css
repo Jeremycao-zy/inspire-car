@@ -1363,7 +1363,7 @@
   grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.15fr);
   align-items: center;
   gap: var(--sp-7);
-  padding: var(--sp-8) 0;
+  padding: var(--sp-9) 0;
 }
 .garage-hero__text {
   display: flex;
@@ -1429,7 +1429,7 @@
   position: relative;
   border: none;
   border-radius: var(--r-lg);
-  background: linear-gradient(180deg, var(--panel) 0%, var(--bg) 100%);
+  background: radial-gradient(120% 100% at 50% 0%, var(--panel) 0%, var(--bg) 78%);
 }
 .garage-hero__badge {
   position: absolute;
@@ -1509,4 +1509,113 @@
   color: var(--neon-cyan, var(--accent));
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* =====================================================================
+   凯迪线性图标语言（2026-11-25）
+   导航 4 项图标在上、文字在下；按钮/顶部入口图标继承 currentColor。
+   统一在本文件后段追加，浅色差异由 theme.css 的 :root[data-theme='light']
+   前缀规则负责反制，避免无前缀硬编码污染浅色主题。
+   ===================================================================== */
+.garage-nav {
+  gap: var(--sp-7);
+}
+.garage-nav__item {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: var(--sp-2) var(--sp-3);
+}
+.garage-nav__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+.garage-nav__icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+.garage-nav__item:hover .garage-nav__icon,
+.garage-nav__item.active .garage-nav__icon {
+  color: var(--text);
+}
+
+/* 英雄区按钮 / 空状态按钮内的线性图标 */
+.gb-btn__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.gb-btn__icon svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+/* 顶部登录：图标与文字对齐 */
+.garage-login-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.garage-login-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.garage-login-icon svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+
+/* 窄屏：图标导航竖排后收紧间距，保证 4 项一行不溢出 */
+@media (max-width: 520px) {
+  .garage-nav {
+    gap: var(--sp-5);
+    padding: var(--sp-2);
+  }
+  .garage-nav__item {
+    padding: var(--sp-2) var(--sp-2);
+    font-size: var(--fs-xs);
+  }
+  .garage-nav__icon {
+    width: 18px;
+    height: 18px;
+  }
+  .garage-nav__icon svg {
+    width: 18px;
+    height: 18px;
+  }
+  /* 顶部订阅 / 登录在 ≤520px 收成纯图标：字标占宽，文字版按钮会把登录挤出屏外。
+   * 文案仍在 DOM 中（button 的可访问名不丢），仅视觉隐藏，符合凯迪线性图标语言。 */
+  .garage-subscribe-btn,
+  .garage-login-btn {
+    padding: 0 9px;
+    gap: 6px;
+    font-size: 0;
+    letter-spacing: 0;
+    text-indent: 0;
+  }
+  .garage-subscribe-btn .garage-subscribe-icon svg {
+    width: 17px;
+    height: 17px;
+  }
+  .garage-login-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+/* 大留白在窄屏收敛：本段位于文件末尾，压过 1027 行的 860px 媒体规则 */
+@media (max-width: 860px) {
+  .garage-hero {
+    padding: 26px 18px 18px;
+  }
 }

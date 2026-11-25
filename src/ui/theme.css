@@ -499,3 +499,24 @@
   box-shadow: none;
   color: var(--text-dim);
 }
+
+/* =====================================================================
+ * v4 补充：凯迪线性图标浅色适配（2026-11-25）
+ * 图标一律 currentColor；这里把默认色钉到 --text-dim，激活态加深到 --text，
+ * 避免任何上游无前缀规则把浅色图标染成白字。全部带 :root[data-theme='light']
+ * 前缀（0,2,x+）压过最后导入的 professional-theme.css 与组件 CSS。
+ * ===================================================================== */
+:root[data-theme='light'] .garage-hero__preview {
+  background: radial-gradient(120% 100% at 50% 0%, #ffffff 0%, #eef0f4 46%, var(--bg) 82%);
+}
+:root[data-theme='light'] .garage-nav__icon {
+  color: var(--text-dim);
+}
+:root[data-theme='light'] .garage-nav__item:hover .garage-nav__icon,
+:root[data-theme='light'] .garage-nav__item.active .garage-nav__icon {
+  color: var(--text);
+}
+:root[data-theme='light'] .garage-subscribe-icon,
+:root[data-theme='light'] .garage-login-icon {
+  color: var(--text-dim);
+}
