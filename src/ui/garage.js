@@ -190,14 +190,27 @@ async function removePlanFromServer(id) {
  * 把焊接在单个 BufferGeometry 里的车身与四轮按三角形聚类拆成 5 份。
  *
  * 背景：首页这台 base-high-shaded.glb 只有 1 个 mesh / 1 个 material，轮子与车身
- * 焊在同一 geometry 里（连通分量多达 3 万+，无法按连通性拆）。这里用「低位四象限
- * 顶点质心」自适应求四个轮心，再按三角形重心到轮心的椭球距离归类；每个部分只复制
- * 自己真正用到的顶点并做索引重映射，5 份顶点总数 ≈ 原顶点数，不会 5 倍爆内存。
+ * 焊在同一 geometry 里（连通分量多达 3 万+，无法按连通性拆）。按三角形重心到轮心的
+ * 归一化椭球距离归类；每个部分只复制自己真正用到的顶点并做索引重映射，5 份顶点
+ * 总数 ≈ 原顶点数，不会 5 倍爆内存。轮心优先用独立调研员对 698083 个顶点做
+ * Hough 环拟合的实测常量（见 KNOWN_WHEEL_CENTERS），车型不匹配时回退质心法。
  *
  * @param {THREE.Mesh} mesh 源网格（要求 position/normal/uv 均为普通 BufferAttribute）
  * @returns {{body: THREE.BufferGeometry, wheels: THREE.BufferGeometry[], centers: THREE.Vector3[], size: THREE.Vector3}|null}
  *          识别失败返回 null，调用方保持原网格不变（优雅降级）
  */
+/* base-high-shaded.glb 实测基准（Explore-wheel-geometry 用 Draco 解码 + Hough 环拟合，
+ * 报告已发 team-lead）：W=0.9022 / H=0.3802 / L=1.9027；轮轴沿 X。
+ * 顺序必须和下方 quadrants 一致：X-Z- / X+Z- / X-Z+ / X+Z+。 */
+const KNOWN_CAR_SIZE = { width: 0.9022, height: 0.3802, length: 1.9027 };
+const KNOWN_WHEEL_CENTERS = [
+  [-0.375, 0.145, -0.657],
+  [0.375, 0.145, -0.657],
+  [-0.375, 0.145, 0.512],
+  [0.375, 0.145, 0.512],
+];
+const KNOWN_WHEEL_RADII = { x: 0.095, y: 0.155, z: 0.170 };
+
 function splitWeldedWheels(mesh) {
   const geo = mesh?.geometry;
   const pos = geo?.getAttribute?.('position');
@@ -227,31 +240,44 @@ function splitWeldedWheels(mesh) {
     const q = (pos.getX(i) >= midX ? 1 : 0) + (pos.getZ(i) >= midZ ? 2 : 0);
     quadrants[q].push(i);
   }
-  const centers = quadrants.map((ids) => {
-    if (ids.length < 200) throw new Error('低位四象限样本不足，无法定位四个轮子');
-    let x = 0;
-    let y = 0;
-    let z = 0;
-    for (const i of ids) {
-      x += pos.getX(i);
-      y += pos.getY(i);
-      z += pos.getZ(i);
-    }
-    // 低位样本包含底盘护板，质心向内且偏低；按实测轮心（黄色轮标）修正到
-    // 车宽 ±38% 与车高约 26%（≈ 质心 +11% H），X 仍是轮轴方向。
-    const cx = x / ids.length;
-    return new THREE.Vector3(
-      cx + Math.sign(cx - midX || 1) * width * 0.06,
-      y / ids.length + height * 0.11,
-      z / ids.length
-    );
-  });
+  // 包围盒与实测车型一致 → 直接用实测轮心/椭球半径；否则回退质心法并按比例缩放半径。
+  const matchesKnown =
+    Math.abs(width - KNOWN_CAR_SIZE.width) / KNOWN_CAR_SIZE.width < 0.1 &&
+    Math.abs(height - KNOWN_CAR_SIZE.height) / KNOWN_CAR_SIZE.height < 0.1 &&
+    Math.abs(length - KNOWN_CAR_SIZE.length) / KNOWN_CAR_SIZE.length < 0.1;
 
-  // 归属判据：轮轴沿 X，所以用「X 半厚 + YZ 平面圆盘」的圆柱距离——
-  // 这样整只轮毂（含银色轮盖）跟着走，而圆盘外的白色轮拱留在车身上。
-  const halfX = width * 0.12;
-  const ry = height * 0.32;
-  const rz = length * 0.065;
+  let centers;
+  let rx;
+  let ry;
+  let rz;
+  if (matchesKnown) {
+    centers = KNOWN_WHEEL_CENTERS.map((c) => new THREE.Vector3(c[0], c[1], c[2]));
+    rx = KNOWN_WHEEL_RADII.x;
+    ry = KNOWN_WHEEL_RADII.y;
+    rz = KNOWN_WHEEL_RADII.z;
+  } else {
+    console.warn('[garage-preview] 车模尺寸与实测基准不符，车轮分割回退质心法', {
+      width: +width.toFixed(4),
+      height: +height.toFixed(4),
+      length: +length.toFixed(4),
+    });
+    centers = quadrants.map((ids) => {
+      if (ids.length < 200) throw new Error('低位四象限样本不足，无法定位四个轮子');
+      let x = 0;
+      let y = 0;
+      let z = 0;
+      for (const i of ids) {
+        x += pos.getX(i);
+        y += pos.getY(i);
+        z += pos.getZ(i);
+      }
+      return new THREE.Vector3(x / ids.length, y / ids.length, z / ids.length);
+    });
+    rx = width * 0.105;
+    ry = height * 0.408;
+    rz = length * 0.089;
+  }
+  const invRx2 = 1 / (rx * rx);
   const invRy2 = 1 / (ry * ry);
   const invRz2 = 1 / (rz * rz);
   const srcIndex = geo.index.array;
@@ -267,10 +293,10 @@ function splitWeldedWheels(mesh) {
     let best = 2;
     let bestDist = Infinity;
     for (let k = 0; k < 4; k++) {
-      if (Math.abs(x - centers[k].x) > halfX) continue;
+      const dx = (x - centers[k].x) * invRx2 * (x - centers[k].x);
       const dy = (y - centers[k].y) * invRy2 * (y - centers[k].y);
       const dz = (z - centers[k].z) * invRz2 * (z - centers[k].z);
-      const d = dy + dz;
+      const d = dx + dy + dz;
       if (d < bestDist) {
         bestDist = d;
         best = k;
