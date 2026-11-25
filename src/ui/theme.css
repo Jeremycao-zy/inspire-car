@@ -559,3 +559,21 @@
 :root[data-theme='light'] .garage-hero > .garage-nav > .garage-nav__item.active {
   color: var(--text);
 }
+
+/* v7：车轮分离滑轨浅色适配（全部带前缀，避免污染深色主题） */
+:root[data-theme='light'] .garage-wheel-split {
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.65);
+  border-color: var(--line-2);
+}
+:root[data-theme='light'] .garage-wheel-split__value {
+  color: var(--text);
+}
+:root[data-theme='light'] .garage-wheel-split__range::-webkit-slider-runnable-track,
+:root[data-theme='light'] .garage-wheel-split__range::-moz-range-track {
+  background: var(--line-2);
+}
+:root[data-theme='light'] .garage-wheel-split__range::-webkit-slider-thumb,
+:root[data-theme='light'] .garage-wheel-split__range::-moz-range-thumb {
+  background: var(--text);
+}

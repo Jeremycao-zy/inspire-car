@@ -186,7 +186,148 @@ async function removePlanFromServer(id) {
 
 /* ---------------------------- 3D 预览（Hero） ---------------------------- */
 
-function startPreview(container) {
+/**
+ * 把焊接在单个 BufferGeometry 里的车身与四轮按三角形聚类拆成 5 份。
+ *
+ * 背景：首页这台 base-high-shaded.glb 只有 1 个 mesh / 1 个 material，轮子与车身
+ * 焊在同一 geometry 里（连通分量多达 3 万+，无法按连通性拆）。这里用「低位四象限
+ * 顶点质心」自适应求四个轮心，再按三角形重心到轮心的椭球距离归类；每个部分只复制
+ * 自己真正用到的顶点并做索引重映射，5 份顶点总数 ≈ 原顶点数，不会 5 倍爆内存。
+ *
+ * @param {THREE.Mesh} mesh 源网格（要求 position/normal/uv 均为普通 BufferAttribute）
+ * @returns {{body: THREE.BufferGeometry, wheels: THREE.BufferGeometry[], centers: THREE.Vector3[], size: THREE.Vector3}|null}
+ *          识别失败返回 null，调用方保持原网格不变（优雅降级）
+ */
+function splitWeldedWheels(mesh) {
+  const geo = mesh?.geometry;
+  const pos = geo?.getAttribute?.('position');
+  if (!pos || !geo.index) throw new Error('几何体缺少 position 或 index');
+  for (const attr of Object.values(geo.attributes)) {
+    if (!attr.isBufferAttribute) throw new Error('遇到 InterleavedBufferAttribute，跳过分割');
+  }
+  const vertexCount = pos.count;
+  const triCount = Math.floor(geo.index.count / 3);
+  if (vertexCount < 1000 || triCount < 1000) throw new Error('几何体规模异常');
+
+  // 包围盒 → 自适应尺度与轮心象限（车长 Z / 车宽 X / 车高 Y）
+  const box = new THREE.Box3().setFromBufferAttribute(pos);
+  const size = box.getSize(new THREE.Vector3());
+  const width = size.x;
+  const height = size.y;
+  const length = size.z;
+  if (!(width > 0.01 && height > 0.01 && length > 0.01)) throw new Error('包围盒尺寸异常');
+
+  const lowY = box.min.y + height * 0.35;
+  const midX = (box.min.x + box.max.x) * 0.5;
+  const midZ = (box.min.z + box.max.z) * 0.5;
+  const quadrants = [[], [], [], []];
+  for (let i = 0; i < vertexCount; i++) {
+    if (pos.getY(i) > lowY) continue;
+    // 索引 = X 符号 (0/1) + Z 符号 (0/2)
+    const q = (pos.getX(i) >= midX ? 1 : 0) + (pos.getZ(i) >= midZ ? 2 : 0);
+    quadrants[q].push(i);
+  }
+  const centers = quadrants.map((ids) => {
+    if (ids.length < 200) throw new Error('低位四象限样本不足，无法定位四个轮子');
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    for (const i of ids) {
+      x += pos.getX(i);
+      y += pos.getY(i);
+      z += pos.getZ(i);
+    }
+    // 低位样本包含底盘护板，质心向内且偏低；按实测轮心（黄色轮标）修正到
+    // 车宽 ±38% 与车高约 26%（≈ 质心 +11% H），X 仍是轮轴方向。
+    const cx = x / ids.length;
+    return new THREE.Vector3(
+      cx + Math.sign(cx - midX || 1) * width * 0.06,
+      y / ids.length + height * 0.11,
+      z / ids.length
+    );
+  });
+
+  // 归属判据：轮轴沿 X，所以用「X 半厚 + YZ 平面圆盘」的圆柱距离——
+  // 这样整只轮毂（含银色轮盖）跟着走，而圆盘外的白色轮拱留在车身上。
+  const halfX = width * 0.12;
+  const ry = height * 0.32;
+  const rz = length * 0.065;
+  const invRy2 = 1 / (ry * ry);
+  const invRz2 = 1 / (rz * rz);
+  const srcIndex = geo.index.array;
+  const partOfTri = new Uint8Array(triCount); // 0 = 车身，1..4 = 对应轮子
+  for (let t = 0; t < triCount; t++) {
+    const a = srcIndex[t * 3];
+    const b = srcIndex[t * 3 + 1];
+    const c = srcIndex[t * 3 + 2];
+    if (a >= vertexCount || b >= vertexCount || c >= vertexCount) continue;
+    const x = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
+    const y = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
+    const z = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3;
+    let best = 2;
+    let bestDist = Infinity;
+    for (let k = 0; k < 4; k++) {
+      if (Math.abs(x - centers[k].x) > halfX) continue;
+      const dy = (y - centers[k].y) * invRy2 * (y - centers[k].y);
+      const dz = (z - centers[k].z) * invRz2 * (z - centers[k].z);
+      const d = dy + dz;
+      if (d < bestDist) {
+        bestDist = d;
+        best = k;
+      }
+    }
+    if (bestDist < 1) partOfTri[t] = best + 1;
+  }
+
+  const triCounts = [0, 0, 0, 0, 0];
+  for (let t = 0; t < triCount; t++) triCounts[partOfTri[t]]++;
+  for (let k = 1; k <= 4; k++) {
+    if (triCounts[k] < 300) throw new Error(`第 ${k} 个轮子只分到 ${triCounts[k]} 个三角形`);
+  }
+  if (triCounts[0] < triCount * 0.4) throw new Error('车身三角形过少，分割结果不可信');
+
+  // 每份只复制自己用到的顶点：一次索引重映射 + 逐 attribute 拷贝（含 uv/normal）
+  const oldToNew = new Int32Array(vertexCount);
+  const parts = [];
+  for (let p = 0; p < 5; p++) {
+    oldToNew.fill(-1);
+    let used = 0;
+    const newIndex = new Uint32Array(triCounts[p] * 3);
+    let cursor = 0;
+    for (let t = 0; t < triCount; t++) {
+      if (partOfTri[t] !== p) continue;
+      for (let j = 0; j < 3; j++) {
+        const v = srcIndex[t * 3 + j];
+        let nv = oldToNew[v];
+        if (nv < 0) {
+          nv = used;
+          oldToNew[v] = nv;
+          used++;
+        }
+        newIndex[cursor++] = nv;
+      }
+    }
+    if (used === 0) throw new Error('分割结果出现空几何体');
+
+    const partGeo = new THREE.BufferGeometry();
+    for (const [name, attr] of Object.entries(geo.attributes)) {
+      const itemSize = attr.itemSize;
+      const src = attr.array;
+      const dst = new src.constructor(used * itemSize);
+      for (let v = 0; v < vertexCount; v++) {
+        const nv = oldToNew[v];
+        if (nv < 0) continue;
+        for (let c = 0; c < itemSize; c++) dst[nv * itemSize + c] = src[v * itemSize + c];
+      }
+      partGeo.setAttribute(name, new THREE.BufferAttribute(dst, itemSize, attr.normalized));
+    }
+    partGeo.setIndex(new THREE.BufferAttribute(newIndex, 1));
+    parts.push(partGeo);
+  }
+  return { body: parts[0], wheels: parts.slice(1), centers, size };
+}
+
+function startPreview(container, splitMount) {
   let disposed = false;
   let renderer, scene, camera, ro, model, pivot, raf;
 
@@ -274,6 +415,79 @@ function startPreview(container) {
   });
   ro.observe(container);
 
+  /* ---- 车轮分离滑轨：车模下方、图标条上方 ---- */
+  let wheelGroups = [];
+  let modelSize = new THREE.Vector3(0.9, 0.38, 1.9);
+  let splitT = 0;
+  let splitReady = false;
+  let splitDragging = false;
+  let splitRange = null;
+  let splitValue = null;
+  let onSplitUp = null;
+
+  if (splitMount) {
+    splitRange = el('input', {
+      class: 'garage-wheel-split__range',
+      type: 'range',
+      min: '0',
+      max: '100',
+      step: '1',
+      value: '0',
+      'aria-label': '车轮分离',
+      title: '车轮分离',
+    });
+    splitValue = el('span', { class: 'garage-wheel-split__value' }, '0%');
+    splitMount.appendChild(el('span', { class: 'garage-wheel-split__label' }, '车轮分离'));
+    splitMount.appendChild(splitRange);
+    splitMount.appendChild(splitValue);
+
+    const onSplitInput = () => {
+      const pct = Math.max(0, Math.min(100, Number(splitRange.value) || 0));
+      if (splitValue) splitValue.textContent = `${pct}%`;
+      setWheelSplit(pct / 100);
+      if (!splitDragging) auto = false; // 键盘调节时同样暂停自转，change 时恢复
+    };
+    const onSplitDown = () => {
+      splitDragging = true;
+      auto = false;
+    };
+    onSplitUp = () => {
+      if (!splitDragging) return;
+      splitDragging = false;
+      auto = true;
+    };
+    const onSplitChange = () => {
+      if (!splitDragging) auto = true;
+    };
+    splitRange.addEventListener('input', onSplitInput);
+    splitRange.addEventListener('change', onSplitChange);
+    splitRange.addEventListener('pointerdown', onSplitDown);
+    splitRange.addEventListener('pointercancel', onSplitUp);
+    window.addEventListener('pointerup', onSplitUp);
+  }
+
+  /**
+   * t=0 复原，t=1 四轮沿 X 轴向外滑出 0.32W，并沿长轴 ±0.05L 轻微扩散。
+   * 车身不动；分割失败时为空操作（滑轨会被禁用）。
+   * @param {number} t 0..1
+   */
+  function setWheelSplit(t) {
+    const k = Math.max(0, Math.min(1, Number(t) || 0));
+    splitT = k;
+    if (!wheelGroups.length) return;
+    const maxX = modelSize.x * 0.32;
+    const maxZ = modelSize.z * 0.05;
+    for (const holder of wheelGroups) {
+      const base = holder.userData.wheelBase;
+      if (!base) continue;
+      holder.position.set(
+        base.x + Math.sign(base.x || 1) * k * maxX,
+        base.y,
+        base.z + Math.sign(base.z || 1) * k * maxZ
+      );
+    }
+  }
+
   // 11.4MB 车模不挡首屏：等首帧画完、浏览器空闲再拉（进门立即可交互，车稍后登场）
   const loadHeroModel = () => {
     if (disposed) return;
@@ -288,6 +502,48 @@ function startPreview(container) {
         const maxDim = Math.max(size.x, size.y, size.z) || 1;
         const scale = 3.0 / maxDim;
         pivot.scale.setScalar(scale);
+
+        /* 一次性三角形聚类分割：把焊在同一 geometry 里的四轮拆成可独立平移的 Group。
+         * 任何异常都保留原 mesh，只禁用滑轨，绝不让车模破面或消失。 */
+        try {
+          let source = null;
+          group.traverse((o) => {
+            if (o.isMesh && !source) source = o;
+          });
+          if (!source) throw new Error('未找到可分割的网格');
+          const split = splitWeldedWheels(source);
+          if (!split) throw new Error('分割返回空结果');
+
+          const body = new THREE.Mesh(split.body, source.material);
+          body.castShadow = source.castShadow;
+          body.receiveShadow = source.receiveShadow;
+          group.remove(source);
+          group.add(body);
+
+          wheelGroups = split.wheels.map((geo, k) => {
+            const c = split.centers[k];
+            geo.translate(-c.x, -c.y, -c.z); // 轮子几何以自身轮心为本地原点
+            const wheelMesh = new THREE.Mesh(geo, source.material);
+            wheelMesh.castShadow = source.castShadow;
+            wheelMesh.receiveShadow = source.receiveShadow;
+            const holder = new THREE.Group();
+            holder.position.copy(c);
+            holder.userData.wheelBase = c.clone();
+            holder.add(wheelMesh);
+            group.add(holder);
+            return holder;
+          });
+          modelSize.copy(split.size);
+          splitReady = true;
+          setWheelSplit(splitT); // 若用户提前拖过滑轨，立即套用当前值
+        } catch (e) {
+          wheelGroups = [];
+          splitReady = false;
+          console.warn('[garage-preview] 车轮分离分割失败，保留原车模：', e?.message || e);
+          if (splitRange) splitRange.disabled = true;
+          if (splitMount) splitMount.classList.add('garage-wheel-split--unavailable');
+        }
+
         pivot.add(group);
         scene.add(pivot);
         // 用缩放后的真实车体范围重新取景（自转/俯仰到最大投影时也能完整装下）
@@ -417,6 +673,14 @@ function startPreview(container) {
       auto = false;
       stopLoop();
     },
+    /** 车轮分离进度 0..1，供外部入口 / 自动化验证调用 */
+    setWheelSplit,
+    getWheelSplit() {
+      return splitT;
+    },
+    isSplitReady() {
+      return splitReady;
+    },
     dispose() {
       disposed = true;
       stopLoop();
@@ -440,6 +704,7 @@ function startPreview(container) {
       canvas?.removeEventListener('pointerdown', onPointerDown);
       window?.removeEventListener('pointermove', onPointerMove);
       window?.removeEventListener('pointerup', onPointerUp);
+      if (onSplitUp) window.removeEventListener('pointerup', onSplitUp);
       renderer?.dispose();
       renderer?.forceContextLoss?.();
       renderer?.domElement?.remove();
@@ -675,10 +940,12 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
    * hero 是 root 的直接子节点而非 garage 分页内，这样切到论坛/资讯时图标条仍在，
    * 同时 .garage-nav 仍是 .garage-hero 的子元素。非车库页由 --compact 收起车模。 */
   const heroCanvas = el('div', { class: 'garage-hero__canvas' });
+  const splitMount = el('div', { class: 'garage-wheel-split' });
   const hero = el(
     'section',
     { class: 'garage-hero' },
-    el('div', { class: 'garage-hero__preview' }, heroCanvas)
+    el('div', { class: 'garage-hero__preview' }, heroCanvas),
+    splitMount
   );
 
   /* 方案网格：首页不再展示，但变量与 renderGrid() 保留——同步 / upsert / 切页仍会调用 */
@@ -957,7 +1224,7 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
   let disposed = false;
   requestAnimationFrame(() => {
     if (disposed) return;
-    preview = startPreview(heroCanvas);
+    preview = startPreview(heroCanvas, splitMount);
   });
 
   function dispose() {
