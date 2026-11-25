@@ -1712,3 +1712,209 @@
     mask-size: 26px auto;
   }
 }
+
+/* =====================================================================
+   首页极简（2026-11-27）：超大居中车模 + 车模下方一排图标
+   顶栏只留字标 / 主题 / 订阅 / 登录；hero 提到 root 下，
+   .garage-nav 仍是 .garage-hero 的子元素（切页时不会随分页隐藏）。
+   本段置于文件末尾，压过前面两列 Hero 与顶栏导航的规则；浅色差异见 theme.css。
+   ===================================================================== */
+
+/* 车库分页壳：hero 已上提，壳里只剩隐藏的方案网格，不占高度 */
+.garage-page--garage {
+  display: none;
+  padding: 0;
+}
+.garage-body.hidden,
+.garage-grid.hidden {
+  display: none;
+}
+
+/* Hero：车模与图标条整体垂直居中，占满顶栏以下的可视区 */
+.garage-hero {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-4);
+  width: 100%;
+  max-width: none;
+  min-height: calc(100svh - 96px);
+  margin: 0;
+  padding: 12px 24px 8px;
+}
+.garage-hero::before {
+  display: none;
+}
+
+/* 大画幅预览：宽度不再受 1180px 两列布局限制，高度随视口伸缩；
+   fitCamera() 会按这个新尺寸自动重新取景，车模随之放大且完整可见。 */
+.garage-hero__preview {
+  box-sizing: border-box;
+  position: relative;
+  width: min(1180px, 100%);
+  height: clamp(320px, calc(100svh - 210px), 760px);
+  max-height: none;
+  margin: 0 auto;
+  border: 0;
+  border-radius: 18px;
+  overflow: hidden;
+  background: radial-gradient(120% 100% at 50% 0%, var(--panel) 0%, var(--bg) 78%);
+}
+.garage-hero__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+/* 图标条：横排居中，无胶囊无分隔线；四导航项 + 一个新建方案动作 */
+.garage-hero > .garage-nav {
+  position: relative;
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: center;
+  gap: clamp(14px, 3.5vw, 52px);
+  width: 100%;
+  max-width: 1180px;
+  min-height: 56px;
+  margin: 0 auto;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.garage-hero > .garage-nav > .garage-nav__item {
+  flex: 0 0 auto;
+  min-width: 56px;
+  padding: 6px 8px;
+  color: var(--text-dim);
+}
+.garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon {
+  width: 22px;
+  height: 22px;
+}
+.garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon svg {
+  width: 22px;
+  height: 22px;
+}
+.garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon--carline {
+  width: 34px;
+  height: 22px;
+  -webkit-mask-size: 34px auto;
+  mask-size: 34px auto;
+}
+.garage-hero > .garage-nav > .garage-nav__item::after {
+  bottom: 0;
+  height: 2px;
+}
+.garage-hero > .garage-nav > .garage-nav__item:hover,
+.garage-hero > .garage-nav > .garage-nav__item.active {
+  color: var(--text);
+}
+.garage-hero > .garage-nav > .garage-nav__item.active::after {
+  background: var(--text);
+}
+
+/* 新建方案：图标条里唯一的实心按钮，保留 .garage-hero__actions 容器名以兼容 E2E */
+.garage-hero__actions {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+}
+.garage-nav__cta {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--bg); /* 深色下 accent 是近白，字必须取底色；浅色由 theme.css 反白 */
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+.garage-nav__cta:hover {
+  background: var(--accent-strong);
+}
+.garage-nav__cta .gb-btn__icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* 非车库分页：收起车模，只留图标条常驻（导航不随分页一起消失） */
+.garage-hero.garage-hero--compact {
+  min-height: 0;
+  padding: 8px 24px 10px;
+  justify-content: flex-start;
+  gap: 0;
+}
+.garage-hero--compact > .garage-hero__preview {
+  display: none;
+}
+
+/* 页脚：极简首页里只做安静的合规脚注 */
+.garage-legal {
+  padding: 6px 20px 12px;
+}
+
+/* 窄屏：字标重新露出（顶栏已无导航，空间够），车模缩小、图标条收紧 */
+@media (max-width: 520px) {
+  .garage-topbar > .garage-header > .garage-brand {
+    display: flex;
+  }
+  .garage-hero {
+    min-height: calc(100svh - 88px);
+    padding: 10px 12px 4px;
+  }
+  .garage-hero__preview {
+    width: 100%;
+    height: clamp(260px, 46svh, 440px);
+    border-radius: 14px;
+  }
+  .garage-hero > .garage-nav {
+    gap: 4px;
+    min-height: 48px;
+  }
+  .garage-hero > .garage-nav > .garage-nav__item {
+    min-width: 46px;
+    padding: 4px 2px;
+  }
+  .garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon,
+  .garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon svg {
+    width: 20px;
+    height: 20px;
+  }
+  .garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon--carline {
+    width: 26px;
+    -webkit-mask-size: 26px auto;
+    mask-size: 26px auto;
+  }
+  .garage-hero__actions {
+    padding: 0 2px;
+  }
+  .garage-nav__cta {
+    height: 34px;
+    padding: 0 10px;
+    gap: 0;
+    font-size: 0; /* 图标化，保证 390px 一行放得下；按钮 title 仍是可访问名 */
+  }
+  .garage-nav__cta .gb-btn__icon svg {
+    width: 18px;
+    height: 18px;
+  }
+}

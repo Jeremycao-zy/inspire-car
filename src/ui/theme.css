@@ -536,3 +536,26 @@
 :root[data-theme='light'] .garage-nav__icon--carline {
   background: currentColor;
 }
+
+/* =====================================================================
+ * v6：极简首页（车模大画幅 + 车下图标条）
+ * 所有规则继续带 :root[data-theme='light'] 前缀，压过 garage.css 末尾的
+ * 通用规则；画布保持白→淡灰渐变让白车有轮廓，图标维持深色可读。
+ * ===================================================================== */
+:root[data-theme='light'] .garage-hero__preview {
+  background: radial-gradient(120% 100% at 50% 0%, #ffffff 0%, #eef0f4 46%, var(--bg) 82%);
+}
+:root[data-theme='light'] .garage-nav__cta {
+  color: #ffffff;
+  background: var(--accent);
+}
+:root[data-theme='light'] .garage-nav__cta:hover {
+  background: var(--accent-strong);
+}
+:root[data-theme='light'] .garage-hero > .garage-nav > .garage-nav__item {
+  color: var(--text-dim);
+}
+:root[data-theme='light'] .garage-hero > .garage-nav > .garage-nav__item:hover,
+:root[data-theme='light'] .garage-hero > .garage-nav > .garage-nav__item.active {
+  color: var(--text);
+}

@@ -1,13 +1,13 @@
 /**
- * garage.js — 「灵感车库」第一层入口页（白色科技车库风）
+ * garage.js — 「灵感车库」第一层入口页
  *
- * · 顶部：Logo + 灵感车库 品牌
- * · Hero：标签语 + 实时 3D 车模预览（预设车自动旋转）+ CTA
- * · 我的改装方案：卡片网格，封面用保存时的 3D 快照
+ * · 顶部：字标 + 主题切换 / 订阅 / 登录（导航已移到车模下方）
+ * · 首页：超大居中 3D 车模 + 一排图标（车库 / 轮毂 / 论坛 / 资讯 + 新建方案）
+ * · 方案网格与小灵入口已从首页移除，但数据与切页逻辑完整保留
  *
  * 存储：localStorage key = `inspire-car-plans`
- * 点击卡片 / 新建 → onEnter(plan) 进入第二层 TUNING STUDIO
- * 第二层返回时调用 upsertPlan(rec) 保存并刷新卡片
+ * 新建方案 → onEnter(plan) 进入第二层 TUNING STUDIO
+ * 第二层返回时调用 upsertPlan(rec) 保存并刷新（隐藏的）网格
  */
 
 import * as THREE from 'three';
@@ -17,7 +17,6 @@ import { previewEngine, previewParamsOf, clearCarSourceCache } from './planPrevi
 import { currentUser, logout, authFetch } from '../auth.js';
 import { openPricingModal } from './subscribe.js';
 import { openLegalModal } from './legalModal.js';
-import { mountAiOrb } from './aiOrb.js';
 import { mountThemeToggle } from './theme.js';
 import { mountWheelWarehouse } from './wheelWarehouse.js';
 import { createForum, createNews } from './community.js';
@@ -29,7 +28,6 @@ import {
   ICON_FORUM,
   ICON_NEWS,
   ICON_PLUS,
-  ICON_LAYERS,
   ICON_SUBSCRIBE,
   ICON_LOGIN,
 } from './icons.js';
@@ -233,8 +231,10 @@ function startPreview(container) {
     const tanH = tanV * (w / h);
     // 竖直/水平两个方向各算一个所需距离，取较大者。
     // carExtent.h/v 本身已是「约束运动」(360°偏航 + ±12°俯仰 + ±3°侧摆) 下的真实投影上界，
-    // 所以此处只留一点点安全边距即可放大车模而不被 overflow:hidden 硬切。1.05 ≈ 四周留 5% 余量。
-    const dist = Math.max(carExtent.v / tanV, carExtent.h / tanH) * 1.05;
+    // 所以此处只留一点点安全边距即可放大车模而不被 overflow:hidden 硬切。
+    // 0.82：大画幅下让车模真正占满画面，同时给透视近端留出不被切边的余量。
+    // （0.68 时斜前 45° 的车头会被 overflow:hidden 切掉，0.82 实测全程完整。）
+    const dist = Math.max(carExtent.v / tanV, carExtent.h / tanH) * 0.82;
     const dir = new THREE.Vector3(2.2, 0.9, 2.7).normalize();
     camera.position.copy(dir.multiplyScalar(dist));
     // 视点略低于车心 → 车在画面中略微上移，底部不贴边（原来 lookAt 在车心上方 0.1，反而把车压低）
@@ -672,53 +672,28 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
   );
   mountThemeToggle(themeSlot); // 浅色 / 深色 / 跟随系统
 
-  /* Hero：文案 + 实时 3D 预览 */
+  /* Hero：极简——只有超大 3D 车模（下方图标条在 nav 建好后 append 进来）。
+   * hero 是 root 的直接子节点而非 garage 分页内，这样切到论坛/资讯时图标条仍在，
+   * 同时 .garage-nav 仍是 .garage-hero 的子元素。非车库页由 --compact 收起车模。 */
   const heroCanvas = el('div', { class: 'garage-hero__canvas' });
   const hero = el(
     'section',
     { class: 'garage-hero' },
-    el(
-      'div',
-      { class: 'garage-hero__text' },
-      el('h2', { class: 'garage-hero__title' }, '把灵感，变现实'),
-      el('p', { class: 'garage-hero__sub' }, '3D 实时预览，所见即所得'),
-      el(
-        'div',
-        { class: 'garage-hero__actions' },
-        el(
-          'button',
-          { class: 'gb-btn primary', onClick: () => onEnter?.(null) },
-          el('span', { class: 'gb-btn__icon', html: ICON_PLUS }),
-          '新建方案'
-        ),
-        el(
-          'button',
-          { class: 'gb-btn ghost', onClick: () => $('#garage-grid')?.scrollIntoView({ behavior: 'smooth' }) },
-          el('span', { class: 'gb-btn__icon', html: ICON_LAYERS }),
-          '查看方案'
-        )
-      )
-    ),
-    el(
-      'div',
-      { class: 'garage-hero__preview' },
-      el('span', { class: 'garage-hero__badge' }, '实时预览'),
-      heroCanvas
-    )
+    el('div', { class: 'garage-hero__preview' }, heroCanvas)
   );
 
-  /* 方案网格 */
-  const grid = el('div', { class: 'garage-grid', id: 'garage-grid' });
+  /* 方案网格：首页不再展示，但变量与 renderGrid() 保留——同步 / upsert / 切页仍会调用 */
+  const grid = el('div', { class: 'garage-grid hidden', id: 'garage-grid' });
   const body = el(
     'main',
-    { class: 'garage-body' },
+    { class: 'garage-body hidden' },
     el('h2', { class: 'garage-section-title' }, '我的方案'),
     grid
   );
 
-  /* ---- 顶层导航：车库 / 轮毂 / 论坛 / 资讯 四个平级分页 ----
-   * 用户要的是「并行的二级页面」，不是把功能全堆在一个长首页里往下滑，
-   * 所以这里做 sticky 吸顶导航 + 4 个互斥显示的页面容器。 */
+  /* ---- 车模下方图标条：车库 / 轮毂 / 论坛 / 资讯 四个平级分页 ----
+   * 四项仍是互斥顶层页面；导航从顶栏移到车模下方，但四个按钮的
+   * class / data-page / aria-selected / onClick 契约完全不变（E2E 依赖）。 */
   const PAGES = [
     // 车库用用户指定的 SL 跑车线稿：无 SVG 内容，靠 iconClass 让 CSS mask 上色
     { id: 'garage', label: '车库', icon: '', iconClass: ICON_GARAGE_CARLINE },
@@ -750,13 +725,34 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
     nav.appendChild(btn);
   }
 
-  /* 4 个页面容器：车库页装 hero + 方案网格，其余三页的正文惰性挂载 */
+  /* 新建方案入口：首页按钮撤掉后仍需一条进工作台的路，作为图标条里唯一的实心动作。
+   * 复用 .garage-hero__actions 容器名，保留既有 E2E 的 `.garage-hero__actions button` 选择器。 */
+  nav.appendChild(
+    el(
+      'div',
+      { class: 'garage-hero__actions' },
+      el(
+        'button',
+        {
+          class: 'garage-nav__cta',
+          type: 'button',
+          title: '新建改装方案',
+          onClick: () => onEnter?.(null),
+        },
+        el('span', { class: 'gb-btn__icon', html: ICON_PLUS }),
+        '新建方案'
+      )
+    )
+  );
+  hero.appendChild(nav);
+
+  /* 4 个页面容器：车库壳只承载隐藏的方案网格（hero 是 root 直接子节点），
+   * 其余三页的正文惰性挂载 */
   const pageGarage = el('section', { class: 'garage-page garage-page--garage', 'data-page': 'garage' });
   const pageWheels = el('section', { class: 'garage-page garage-page--wheels hidden', 'data-page': 'wheels' });
   const pageForum = el('section', { class: 'garage-page garage-page--forum hidden', 'data-page': 'forum' });
   const pageNews = el('section', { class: 'garage-page garage-page--news hidden', 'data-page': 'news' });
   const pages = { garage: pageGarage, wheels: pageWheels, forum: pageForum, news: pageNews };
-  pageGarage.appendChild(hero);
   pageGarage.appendChild(body);
 
   // 轮毂 / 论坛 / 资讯三页不再重复放大标题：导航项的激活态已经表明所在分页，
@@ -778,6 +774,8 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
     for (const [pid, node] of Object.entries(pages)) {
       node.classList.toggle('hidden', pid !== target);
     }
+    // 非车库页收起车模，但保留图标条（导航不能随页面一起消失）
+    hero.classList.toggle('garage-hero--compact', target !== 'garage');
     for (const [pid, btn] of navItems) {
       const on = pid === target;
       btn.classList.toggle('active', on);
@@ -816,13 +814,11 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
     }
   }
 
-  /* 顶部整体条：用户要的「只有上面一条」——字标 / 四项导航 / 主题订阅登录
-   * 三者同处 header 这一个 flex 行；nav 插到右侧按钮之前，不再单独占一行。
-   * 整体仍由 .garage-topbar 吸顶，滚动时一整条固定在顶部。 */
+  /* 顶部整体条：字标 + 主题 / 订阅 / 登录；四项导航已移到车模下方。 */
   const topbar = el('div', { class: 'garage-topbar' });
-  header.insertBefore(nav, header.querySelector('.garage-header__right'));
   topbar.appendChild(header);
   root.appendChild(topbar);
+  root.appendChild(hero);
   root.appendChild(pageGarage);
   root.appendChild(pageWheels);
   root.appendChild(pageForum);
@@ -904,12 +900,7 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
   );
   root.appendChild(legalFoot);
 
-  // 首页发光点阵球（AI 对话入口）：独立轻量 WebGL，挂在 body 上
-  try {
-    aiOrb = mountAiOrb();
-  } catch (e) {
-    console.warn('[garage] AI 点阵球初始化失败（不影响其余功能）:', e.message);
-  }
+  // 首页小灵已按用户要求移除；aiOrb 保持 null，后续可选链调用均为空操作。
 
   function renderGrid() {
     // 重绘前先卸载所有预览，释放本实例专属资源（几何 / 场景）
