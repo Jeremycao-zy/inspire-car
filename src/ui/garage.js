@@ -24,7 +24,7 @@ import { createForum, createNews } from './community.js';
 import './garage.css';
 import { complianceBadge } from './compliance.js';
 import {
-  ICON_GARAGE,
+  ICON_GARAGE_CARLINE,
   ICON_WHEELS,
   ICON_FORUM,
   ICON_NEWS,
@@ -720,7 +720,8 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
    * 用户要的是「并行的二级页面」，不是把功能全堆在一个长首页里往下滑，
    * 所以这里做 sticky 吸顶导航 + 4 个互斥显示的页面容器。 */
   const PAGES = [
-    { id: 'garage', label: '车库', icon: ICON_GARAGE },
+    // 车库用用户指定的 SL 跑车线稿：无 SVG 内容，靠 iconClass 让 CSS mask 上色
+    { id: 'garage', label: '车库', icon: '', iconClass: ICON_GARAGE_CARLINE },
     { id: 'wheels', label: '轮毂', icon: ICON_WHEELS },
     { id: 'forum', label: '论坛', icon: ICON_FORUM },
     { id: 'news', label: '资讯', icon: ICON_NEWS },
@@ -728,6 +729,11 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
   const navItems = new Map();
   const nav = el('nav', { class: 'garage-nav', 'aria-label': '车库分页导航' });
   for (const p of PAGES) {
+    // el() 的字符串子节点会被 createTextNode 转义，SVG 必须走 html:；
+    // 跑车线稿则反过来——span 内保持空，图形由 CSS mask 提供。
+    const iconNode = p.iconClass
+      ? el('span', { class: `garage-nav__icon ${p.iconClass}`, 'aria-hidden': 'true' })
+      : el('span', { class: 'garage-nav__icon', html: p.icon });
     const btn = el(
       'button',
       {
@@ -737,7 +743,7 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
         'aria-selected': 'false',
         onClick: () => setPage(p.id),
       },
-      el('span', { class: 'garage-nav__icon', html: p.icon }),
+      iconNode,
       p.label
     );
     navItems.set(p.id, btn);
@@ -810,13 +816,12 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
     }
   }
 
-  /* 顶部整体条：logo 条 + 功能导航条融合为一个吸顶单元。
-   * 之前两条各自 sticky top:0、z-index 不同（nav 30 > header 10），下拉时导航条
-   * 会把 logo 条顶掉/盖住。现在包进同一容器、同一玻璃底，作为整体定死在顶部：
-   * logo / 订阅方案 / 登录注册 任何滚动位置都可见。 */
+  /* 顶部整体条：用户要的「只有上面一条」——字标 / 四项导航 / 主题订阅登录
+   * 三者同处 header 这一个 flex 行；nav 插到右侧按钮之前，不再单独占一行。
+   * 整体仍由 .garage-topbar 吸顶，滚动时一整条固定在顶部。 */
   const topbar = el('div', { class: 'garage-topbar' });
+  header.insertBefore(nav, header.querySelector('.garage-header__right'));
   topbar.appendChild(header);
-  topbar.appendChild(nav);
   root.appendChild(topbar);
   root.appendChild(pageGarage);
   root.appendChild(pageWheels);

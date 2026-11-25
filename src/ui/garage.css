@@ -77,9 +77,9 @@
   background: rgba(255, 255, 255, 0.04);
 }
 
-/* ---------------- 顶部整体条（logo 条 + 功能导航 融合吸顶） ----------------
- * 两条包进同一容器、共享同一深色玻璃底与同一条底边，下拉后作为整体定死在顶部：
- * logo / 订阅方案 / 登录注册始终可见，导航条不会再顶掉 logo 条。 */
+/* ---------------- 顶部整体条（字标 + 导航 + 入口 单行吸顶） ----------------
+ * 用户要求「只有上面一条」：header 内一行容纳字标 / 四项导航 / 主题订阅登录，
+ * 整条由本容器吸顶，不再有第二行导航带。 */
 .garage-topbar {
   position: sticky;
   top: 0;
@@ -92,18 +92,18 @@
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
 
-/* ---------------- 顶部品牌栏（整体条的第一行） ---------------- */
+/* ---------------- 顶部品牌栏（唯一一行：字标 / 导航 / 入口） ---------------- */
 
 .garage-header {
-  position: static; /* 吸顶交给 .garage-topbar，本行融入整体条 */
+  position: static; /* 吸顶交给 .garage-topbar，本行就是整条 */
   z-index: auto;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 32px;
-  background: transparent; /* 与下行共享整体条底色，消除接缝 */
+  justify-content: flex-start;
+  gap: 20px;
+  padding: 6px 32px;
+  background: transparent; /* 与 .garage-topbar 共享玻璃底，无第二行接缝 */
   border-bottom: none;
   box-shadow: none;
 }
@@ -112,6 +112,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
+  flex: 0 0 auto;
 }
 
 /* 品牌 logo = 新字标（白色，透明底，宽 19.3:1）。16px 高 ≈ 309px 宽。 */
@@ -123,11 +124,13 @@
   object-fit: contain;
 }
 
-/* 头部右侧：订阅方案 + 登录位 */
+/* 头部右侧：主题切换 + 订阅方案 + 登录位，推到单行最右 */
 .garage-header__right {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
 /* 未登录时的「登录」按钮（与订阅方案同款 ghost 胶囊） */
@@ -278,19 +281,20 @@
 
 /* ---------------- 顶层分页导航（车库 / 轮毂 / 论坛 / 资讯） ---------------- */
 
-/* 吸顶：滚到任何位置都能一键切页；背景要实心，否则滚动内容会透过导航。
- * 现为整体条的第二行：自身透明，沿用 .garage-topbar 的底色，仅留一条极淡分区线。 */
+/* 现在是 header 里的中间一块：无独立底、无分区线、不占整行，四项横排即可。
+ * 外层 .garage-topbar 吸顶，因此滚到任何位置仍一键切页。 */
 .garage-nav {
   position: static;
   z-index: auto;
-  display: flex;
+  display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: var(--sp-6);
-  padding: var(--sp-3) var(--sp-5);
+  margin-left: auto;
+  padding: 0;
   background: transparent;
-  border-top: 1px solid var(--line);
-  border-bottom: none;
+  border: 0;
   box-shadow: none;
 }
 
@@ -1068,10 +1072,10 @@
   .garage-grid {
     grid-template-columns: 1fr;
   }
-  /* 窄屏：导航收缩间距，4 项仍保持一行平级（不改成下拉，避免多一次点击） */
+  /* 窄屏：导航收缩间距，4 项仍保持同一行平级（不改成下拉，避免多一次点击） */
   .garage-nav {
     gap: var(--sp-5);
-    padding: var(--sp-2) var(--sp-3);
+    padding: 0;
   }
   .garage-nav__item {
     padding: var(--sp-2) 0;
@@ -1617,5 +1621,94 @@
 @media (max-width: 860px) {
   .garage-hero {
     padding: 26px 18px 18px;
+  }
+}
+
+/* =====================================================================
+   单行顶栏收口（2026-11-26）
+   header 内顺序：字标（左）→ 四项导航（中）→ 主题/订阅/登录（右）。
+   本段置于文件末尾，且用 .garage-topbar > …（0,2,0 / 0,3,0）压过最后导入的
+   professional-theme.css 中无前缀的 .garage-header（0,1,0）——那条规则带深色
+   背景和下边框，会把单行顶栏重新拆成两层并在浅色主题露出深色块。
+   浅色专属反制另见 theme.css 末尾（带 :root[data-theme='light'] 前缀）。
+   ===================================================================== */
+.garage-topbar > .garage-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 20px;
+  padding: 6px 32px;
+  background: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+}
+.garage-topbar > .garage-header > .garage-nav {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-7);
+  margin-left: auto;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.garage-topbar > .garage-header > .garage-header__right {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* 统一 20px 图标槽，让不同宽高比的图标视觉居中对齐。
+   车线稿是 180:53 ≈ 3.4:1 的横图：槽宽 30px、槽高与其他图标同为 20px，
+   mask-size 用 30px auto（等比 → 图形约 30×8.8）在槽内垂直居中，
+   这样四个导航项的图标槽等高、文字基线一行对齐。 */
+.garage-nav__icon {
+  width: 20px;
+  height: 20px;
+}
+.garage-nav__icon--carline {
+  width: 30px;
+  height: 20px;
+  background: currentColor;
+  -webkit-mask: url('/icons/subscribe-car.png') center / 30px auto no-repeat;
+  mask: url('/icons/subscribe-car.png') center / 30px auto no-repeat;
+}
+
+@media (max-width: 860px) {
+  .garage-topbar > .garage-header {
+    padding: 8px 18px;
+    gap: 12px;
+  }
+}
+
+@media (max-width: 520px) {
+  .garage-topbar > .garage-header {
+    padding: 8px 12px;
+    gap: 10px;
+  }
+  /* 390px 下字标 + 四项图标 + 右侧入口挤不进一行：窄屏隐藏字标，
+     只留四项导航图标与右侧按钮（E2E 的 [data-page] 按钮完全不受影响）。 */
+  .garage-topbar > .garage-header > .garage-brand {
+    display: none;
+  }
+  .garage-topbar > .garage-header > .garage-nav {
+    gap: 10px;
+    margin-left: 0;
+  }
+  .garage-nav__item {
+    font-size: 0; /* 文字标签视觉隐藏，按钮可访问名仍在 DOM 中 */
+    gap: 0;
+    padding: 4px 0;
+  }
+  .garage-nav__icon {
+    width: 20px;
+    height: 20px;
+  }
+  .garage-nav__icon--carline {
+    width: 26px;
+    height: 20px;
+    -webkit-mask-size: 26px auto;
+    mask-size: 26px auto;
   }
 }

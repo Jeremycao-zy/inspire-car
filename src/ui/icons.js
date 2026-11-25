@@ -32,6 +32,13 @@ export const ICON_GARAGE = lineIcon(
     '<circle cx="16.5" cy="16" r="1"/>'
 );
 
+/**
+ * 车库（SL 跑车侧视线稿）：用户最早提供的 subscribe-car.png（180×53，透明底黑线稿）。
+ * 非 SVG 图标——导出的是宿主 span 需要追加的修饰类名，由 garage.js 拼进 class，
+ * 实体靠 CSS mask + currentColor 上色（见 garage.css 的 .garage-nav__icon--carline）。
+ */
+export const ICON_GARAGE_CARLINE = 'garage-nav__icon--carline';
+
 /** 轮毂（外圈 + 轮毂盖 + 四根辐条） */
 export const ICON_WHEELS = lineIcon(
   '<circle cx="12" cy="12" r="9"/>' +

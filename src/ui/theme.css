@@ -520,3 +520,19 @@
 :root[data-theme='light'] .garage-login-icon {
   color: var(--text-dim);
 }
+
+/* =====================================================================
+ * v5：单行顶栏浅色适配（2026-11-26）
+ * header / nav 融进同一行后，professional-theme.css 里无前缀的
+ * .garage-header（深色底 + 下边框）会在浅色下露出深色块，这里带前缀反制。
+ * 车线稿走 mask + currentColor，颜色随上方 .garage-nav__icon 规则自动在
+ * --text-dim / --text 间切换；这里只显式钉回上色源，不需要任何 filter。
+ * ===================================================================== */
+:root[data-theme='light'] .garage-topbar > .garage-header {
+  background: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+}
+:root[data-theme='light'] .garage-nav__icon--carline {
+  background: currentColor;
+}
