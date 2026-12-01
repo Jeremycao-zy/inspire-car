@@ -1764,12 +1764,15 @@ async function handleRecognize(req, res) {
   try {
     r = await vision.recognize({ dataUrl: first.dataUrl });
   } catch (e) {
-    // 服务端自身异常才回滚；上游已受理的业务失败（available:false）不回滚
     quota.refund();
     console.error('[recognize] 识别异常，已回滚额度：', e?.message || e);
     sendJson(res, 500, { ok: false, error: 'RECOGNIZE_FAILED', message: '车型识别失败，请重试' });
     return;
   }
+  // available:false = 用户没拿到识别结果（无 key / 欠费 / 上游报错）。
+  // 这属于「服务不可用」而不是「用户使用了服务」，不扣额度 ——
+  // 免费版只有 1 次，白扣一次就是全部额度。
+  if (r && r.available === false) quota.refund();
   sendJson(res, 200, r);
 }
 
@@ -2103,8 +2106,12 @@ async function requireQuota(req, res, kind) {
     uid,
     plan: r.plan,
     remaining: r.remaining,
+    // 记住本次扣的是哪个桶：具体桶 or 通用池（加油包），回滚必须退对地方
+    source: r.source,
     refund: () =>
-      db.refundQuota(uid, kind).catch((e) => console.warn('[quota] 额度回滚失败：', e?.message || e)),
+      db
+        .refundQuota(uid, kind, 1, r.source)
+        .catch((e) => console.warn('[quota] 额度回滚失败：', e?.message || e)),
   };
 }
 
@@ -2291,26 +2298,27 @@ async function handlePayNotify(req, res) {
       const isPack = PAY_EXTRAS.some((p) => p.id === order.productId);
       const current = await db.getEntitlement(order.uid);
       const now = new Date();
-      let periodStart = now.toISOString();
-      let periodEnd = null;
-      if (isPack) {
-        // 加油包：沿用当前订阅周期，额度累加
-        periodStart = current?.periodStart || null;
-        periodEnd = current?.periodEnd || null;
-      } else {
-        // 订阅：从当前有效期的较晚者起续 30 天
-        const base =
-          current?.periodEnd && new Date(current.periodEnd) > now ? new Date(current.periodEnd) : now;
-        periodEnd = new Date(base.getTime() + PAY_PLAN_TTL_MS).toISOString();
-      }
       if (product) {
-        await db.upsertEntitlement(order.uid, {
-          plan: product.id,
-          periodStart,
-          periodEnd,
-          quota: product.quota,
-          quotaMode: isPack ? 'add' : 'replace',
-        });
+        if (isPack) {
+          // 加油包只加额度：不传 plan / periodStart / periodEnd，db 的 add 模式会保留会员等级与订阅周期
+          await db.upsertEntitlement(order.uid, {
+            quota: product.quota,
+            quotaMode: 'add',
+          });
+        } else {
+          // 订阅：从当前有效期的较晚者起续 30 天
+          const base =
+            current?.periodEnd && new Date(current.periodEnd) > now
+              ? new Date(current.periodEnd)
+              : now;
+          await db.upsertEntitlement(order.uid, {
+            plan: product.id,
+            periodStart: now.toISOString(),
+            periodEnd: new Date(base.getTime() + PAY_PLAN_TTL_MS).toISOString(),
+            quota: product.quota,
+            quotaMode: 'replace',
+          });
+        }
       }
       await db.markPayOrderFulfilled(outTradeNo);
     }
@@ -2319,6 +2327,35 @@ async function handlePayNotify(req, res) {
     console.error('[pay-notify] 回调处理失败：', e?.message || e);
     sendJson(res, 500, { code: 'FAIL', message: 'SERVER_ERROR' });
   }
+}
+
+/**
+ * 取「生效中」的权益视图：已过期订阅对外按 free 展示，不存在的用户按免费兜底。
+ * 只读，不写回（真正的回落写回由消费侧 consumeQuota 完成）。
+ */
+async function effectiveEntitlement(uid) {
+  const ent = await db.getEntitlement(uid);
+  const expired = ent?.periodEnd && new Date(ent.periodEnd).getTime() < Date.now();
+  if (expired) {
+    return {
+      ...ent,
+      plan: 'free',
+      quota: { ...db.FREE_PLAN_QUOTA },
+      used: {},
+      periodEnd: null,
+    };
+  }
+  return (
+    ent || {
+      uid,
+      plan: 'free',
+      periodStart: null,
+      periodEnd: null,
+      quota: { ...db.FREE_PLAN_QUOTA },
+      used: {},
+      updatedAt: null,
+    }
+  );
 }
 
 /** 逐类型算剩余：-1（无限）原样保留，其余取 max(0, quota-used) */
@@ -2340,21 +2377,7 @@ async function handleGetEntitlement(req, res) {
     sendJson(res, 401, { error: 'auth required', code: 'unauthorized' });
     return;
   }
-  const entitlement = await db.getEntitlement(uid);
-  // 周期已过期：对外按 free 展示（消费侧会在下次调用时真正写回回落）
-  const expired =
-    entitlement?.periodEnd && new Date(entitlement.periodEnd).getTime() < Date.now();
-  const view = expired
-    ? { ...entitlement, plan: 'free', quota: { ...db.FREE_PLAN_QUOTA }, used: {}, periodEnd: null }
-    : entitlement || {
-        uid,
-        plan: 'free',
-        periodStart: null,
-        periodEnd: null,
-        quota: { ...db.FREE_PLAN_QUOTA },
-        used: {},
-        updatedAt: null,
-      };
+  const view = await effectiveEntitlement(uid);
   const used = view.used && typeof view.used === 'object' ? view.used : {};
   sendJson(res, 200, {
     ok: true,
@@ -2726,6 +2749,27 @@ async function handleRequest(req, res) {
     try { body = await readJsonBody(req); }
     catch (e) { sendJson(res, 400, { error: e.message }); return; }
     if (!body || !body.id) { sendJson(res, 400, { error: 'invalid plan' }); return; }
+
+    /* plans 桶是「同时保存的方案数」——存量上限，不是次数消耗，所以不走 consumeQuota。
+     * 只在新建时校验；同一 id 反复保存（upsert）不受影响。 */
+    const existing = await db.getPlans(uid);
+    const isNew = !existing.some((p) => p && String(p.id) === String(body.id));
+    if (isNew) {
+      const ent = await effectiveEntitlement(uid);
+      const limit = Number(ent?.quota?.plans ?? db.FREE_PLAN_QUOTA.plans);
+      if (Number.isFinite(limit) && limit !== -1 && existing.length >= limit) {
+        sendJson(res, 200, {
+          ok: false,
+          error: 'PLAN_LIMIT_REACHED',
+          limit,
+          used: existing.length,
+          plan: ent?.plan || 'free',
+          message: `当前方案最多保存 ${limit} 个，删除旧方案或升级后可继续保存`,
+        });
+        return;
+      }
+    }
+
     const saved = await db.upsertPlan(uid, body);
     sendJson(res, 200, { ok: true, plan: saved });
     return;

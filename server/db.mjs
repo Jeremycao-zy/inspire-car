@@ -1863,21 +1863,28 @@ export async function upsertEntitlement(uid, { plan, periodStart, periodEnd, quo
   }
   // 订阅（replace）开启新周期 → 已用次数归零；加油包（add）沿用已用
   const resetUsed = quotaMode !== 'add';
+  // 加油包只加额度，绝不能改写订阅周期/会员等级（否则 periodEnd 被清成 null → 永不过期，
+  // plan 被覆盖成 'pack3' → 会员身份丢失）
+  const keepPeriod = quotaMode === 'add';
   if (dbMode === 'sql') {
     await pool.query(
       `INSERT INTO entitlements (uid, plan, period_start, period_end, quota, used, updated_at)
        VALUES ($1,$2,$3,$4,$5::jsonb,'{}'::jsonb,now())
        ON CONFLICT (uid) DO UPDATE SET
-         plan=EXCLUDED.plan, period_start=EXCLUDED.period_start,
-         period_end=EXCLUDED.period_end, quota=EXCLUDED.quota,
-         used=CASE WHEN $6::boolean THEN '{}'::jsonb ELSE entitlements.used END,
+         plan=CASE WHEN $6::boolean THEN entitlements.plan ELSE EXCLUDED.plan END,
+         period_start=CASE WHEN $6::boolean THEN entitlements.period_start ELSE EXCLUDED.period_start END,
+         period_end=CASE WHEN $6::boolean THEN entitlements.period_end ELSE EXCLUDED.period_end END,
+         quota=EXCLUDED.quota,
+         used=CASE WHEN $7::boolean THEN '{}'::jsonb ELSE entitlements.used END,
          updated_at=now()`,
       [
         String(uid),
-        String(plan || 'free'),
+        // 加油包不携带会员等级：新建记录时按 free 兜底，已有记录由 ON CONFLICT 分支保留原值
+        keepPeriod ? 'free' : String(plan || 'free'),
         periodStart || null,
         periodEnd || null,
         JSON.stringify(finalQuota),
+        keepPeriod,
         resetUsed,
       ]
     );
@@ -1885,12 +1892,14 @@ export async function upsertEntitlement(uid, { plan, periodStart, periodEnd, quo
   }
   const list = readPayJson(ENTITLEMENTS_FILE);
   const idx = list.findIndex((e) => e.uid === String(uid));
-  const prevUsed = idx >= 0 && list[idx].used && typeof list[idx].used === 'object' ? list[idx].used : {};
+  const prev = idx >= 0 ? list[idx] : null;
+  const prevUsed = prev?.used && typeof prev.used === 'object' ? prev.used : {};
   const next = {
     uid: String(uid),
-    plan: String(plan || 'free'),
-    periodStart: periodStart || null,
-    periodEnd: periodEnd || null,
+    // 加油包不改会员等级：有原记录就保留，没有则回落 free
+    plan: keepPeriod ? prev?.plan || 'free' : String(plan || 'free'),
+    periodStart: keepPeriod && prev ? (prev.periodStart ?? null) : periodStart || null,
+    periodEnd: keepPeriod && prev ? (prev.periodEnd ?? null) : periodEnd || null,
     quota: finalQuota,
     used: resetUsed ? {} : { ...prevUsed },
     updatedAt: new Date().toISOString(),
@@ -1902,19 +1911,66 @@ export async function upsertEntitlement(uid, { plan, periodStart, periodEnd, quo
 }
 
 /**
+ * 「通用额度池」的键名。加油包（PAY_EXTRAS）发放的是 generation:N，
+ * 任意 kind 具体桶用尽后都可以用它抵扣（用户既可能拿它生成整车，也可能生成轮毂）。
+ */
+const GENERATION_POOL = 'generation';
+
+/**
+ * 判断本次扣减会落在哪个桶（纯函数，SQL / JSON 两条路径共用同一套判定）。
+ *
+ * 顺序：
+ *   1. quota[kind] === -1 或未定义该 kind → 无限放行（不记 used）
+ *   2. 具体桶有剩余 → 扣具体桶（优先消耗订阅额度，符合商业直觉）
+ *   3. 具体桶不足但通用池 generation 有剩余 → 扣通用池
+ *   4. 都不足 → QUOTA_EXCEEDED
+ *
+ * @returns {{ok:true, source:'plan'|'generation'|'unlimited', remaining:number}
+ *          |{ok:false, remaining:number}}
+ */
+function pickQuotaBucket(quota, used, key, n) {
+  const rawPlan = quota?.[key];
+  if (rawPlan === undefined) return { ok: true, source: 'unlimited', remaining: -1 };
+  const planLimit = Number(rawPlan);
+  if (!Number.isFinite(planLimit) || planLimit === -1) {
+    return { ok: true, source: 'unlimited', remaining: -1 };
+  }
+  const planLeft = planLimit - Number(used?.[key] || 0);
+  if (planLeft >= n) return { ok: true, source: 'plan', remaining: planLeft - n };
+
+  // 具体桶不足 → 尝试通用池（加油包）
+  const rawGen = quota?.[GENERATION_POOL];
+  if (rawGen !== undefined) {
+    const genLimit = Number(rawGen);
+    if (genLimit === -1) return { ok: true, source: 'generation', remaining: -1 };
+    if (Number.isFinite(genLimit)) {
+      const genLeft = genLimit - Number(used?.[GENERATION_POOL] || 0);
+      if (genLeft >= n) return { ok: true, source: 'generation', remaining: genLeft - n };
+    }
+  }
+  return { ok: false, remaining: Math.max(0, planLeft) };
+}
+
+/** 按判定结果把用量记到对应桶上（纯函数） */
+function applyQuotaBucket(used, source, key, n) {
+  if (source === 'plan') used[key] = Number(used[key] || 0) + n;
+  else if (source === 'generation') used[GENERATION_POOL] = Number(used[GENERATION_POOL] || 0) + n;
+}
+
+/**
  * 扣减额度（消费侧门禁）。
  *
  * 规则：
  *   · 无权益记录 → 懒创建一条 free，quota=FREE_PLAN_QUOTA、used={}。
  *   · periodEnd 已过期 → 视为订阅失效，回落 free 额度且 used 归零（写回）。
- *   · quota[kind] === -1 → 无限，直接放行且不记 used。
- *   · quota 未定义该 kind（配置缺失）→ 放行，避免把用户锁死在功能外。
+ *   · 具体桶优先，不足时回退到通用池 generation（加油包），见 pickQuotaBucket。
  *   · 剩余不足 → 不扣减，返回 QUOTA_EXCEEDED。
  *
  * 原子性：SQL 用事务 + SELECT ... FOR UPDATE；JSON 回退的 read→write 在 Node
  * 单线程内同步完成，中间不会插入其它请求。
  *
- * @returns {{ok:true, plan, kind, remaining, unlimited?}|{ok:false, reason:'QUOTA_EXCEEDED', kind, remaining:0, plan}}
+ * @returns {{ok:true, plan, kind, remaining, source:'plan'|'generation'|'unlimited'}
+ *          |{ok:false, reason:'QUOTA_EXCEEDED', kind, remaining:0, plan}}
  */
 export async function consumeQuota(uid, kind, amount = 1) {
   const key = String(kind || '');
@@ -1954,24 +2010,27 @@ export async function consumeQuota(uid, kind, amount = 1) {
           [String(uid), JSON.stringify(FREE_PLAN_QUOTA)]
         );
       }
-      const limit = Number(quota[key]);
-      if (!Number.isFinite(limit) || limit === -1) {
+      const verdict = pickQuotaBucket(quota, used, key, n);
+      if (!verdict.ok) {
         await client.query('COMMIT');
-        return { ok: true, plan, kind: key, remaining: -1, unlimited: true };
+        return { ok: false, reason: 'QUOTA_EXCEEDED', kind: key, remaining: verdict.remaining, plan };
       }
-      const already = Number(used[key] || 0);
-      const left = limit - already;
-      if (left < n) {
-        await client.query('COMMIT');
-        return { ok: false, reason: 'QUOTA_EXCEEDED', kind: key, remaining: Math.max(0, left), plan };
+      if (verdict.source !== 'unlimited') {
+        applyQuotaBucket(used, verdict.source, key, n);
+        await client.query('UPDATE entitlements SET used=$2::jsonb, updated_at=now() WHERE uid=$1', [
+          String(uid),
+          JSON.stringify(used),
+        ]);
       }
-      used[key] = already + n;
-      await client.query('UPDATE entitlements SET used=$2::jsonb, updated_at=now() WHERE uid=$1', [
-        String(uid),
-        JSON.stringify(used),
-      ]);
       await client.query('COMMIT');
-      return { ok: true, plan, kind: key, remaining: Math.max(0, limit - used[key]) };
+      return {
+        ok: true,
+        plan,
+        kind: key,
+        remaining: verdict.remaining,
+        source: verdict.source,
+        unlimited: verdict.source === 'unlimited',
+      };
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
       throw e;
@@ -2006,30 +2065,40 @@ export async function consumeQuota(uid, kind, amount = 1) {
     rec.periodEnd = null;
   }
   rec.updatedAt = new Date().toISOString();
-  const limit = Number(rec.quota[key]);
-  if (!Number.isFinite(limit) || limit === -1) {
+  const verdict = pickQuotaBucket(rec.quota, rec.used, key, n);
+  if (!verdict.ok) {
     writePayJson(ENTITLEMENTS_FILE, list);
-    return { ok: true, plan: rec.plan, kind: key, remaining: -1, unlimited: true };
+    return { ok: false, reason: 'QUOTA_EXCEEDED', kind: key, remaining: verdict.remaining, plan: rec.plan };
   }
-  const already = Number(rec.used[key] || 0);
-  const left = limit - already;
-  if (left < n) {
-    writePayJson(ENTITLEMENTS_FILE, list);
-    return { ok: false, reason: 'QUOTA_EXCEEDED', kind: key, remaining: Math.max(0, left), plan: rec.plan };
+  if (verdict.source !== 'unlimited') {
+    applyQuotaBucket(rec.used, verdict.source, key, n);
   }
-  rec.used[key] = already + n;
   writePayJson(ENTITLEMENTS_FILE, list);
-  return { ok: true, plan: rec.plan, kind: key, remaining: Math.max(0, limit - rec.used[key]) };
+  return {
+    ok: true,
+    plan: rec.plan,
+    kind: key,
+    remaining: verdict.remaining,
+    source: verdict.source,
+    unlimited: verdict.source === 'unlimited',
+  };
 }
 
 /**
- * 归还本次预扣的额度（生成失败时调用）。used[kind] 减回去，不小于 0。
- * 未扣过该类型则直接返回，不做任何写入。
+ * 归还本次预扣的额度（生成失败时调用）。
+ *
+ * source 必须与 consumeQuota 返回的 source 一致，否则会退错桶：
+ *   'plan'       → 退 used[kind]
+ *   'generation' → 退 used.generation（加油包通用池）
+ *   'unlimited'  → 当初没记 used，无需回滚
+ *
+ * 目标桶未扣过则直接返回；减到 0 为止，不会变成负数。
  */
-export async function refundQuota(uid, kind, amount = 1) {
+export async function refundQuota(uid, kind, amount = 1, source = 'plan') {
   const key = String(kind || '');
   const n = Math.max(1, Number(amount) || 1);
-  if (!uid || !key) return;
+  if (!uid || !key || source === 'unlimited') return;
+  const bucket = source === 'generation' ? GENERATION_POOL : key;
 
   if (dbMode === 'sql') {
     const client = await pool.connect();
@@ -2042,11 +2111,11 @@ export async function refundQuota(uid, kind, amount = 1) {
         return;
       }
       const used = row.used && typeof row.used === 'object' ? { ...row.used } : {};
-      if (used[key] === undefined) {
+      if (used[bucket] === undefined) {
         await client.query('COMMIT');
         return;
       }
-      used[key] = Math.max(0, Number(used[key] || 0) - n);
+      used[bucket] = Math.max(0, Number(used[bucket] || 0) - n);
       await client.query('UPDATE entitlements SET used=$2::jsonb, updated_at=now() WHERE uid=$1', [
         String(uid),
         JSON.stringify(used),
@@ -2063,8 +2132,8 @@ export async function refundQuota(uid, kind, amount = 1) {
 
   const list = readPayJson(ENTITLEMENTS_FILE);
   const rec = list.find((e) => e.uid === String(uid));
-  if (!rec || !rec.used || typeof rec.used !== 'object' || rec.used[key] === undefined) return;
-  rec.used[key] = Math.max(0, Number(rec.used[key] || 0) - n);
+  if (!rec || !rec.used || typeof rec.used !== 'object' || rec.used[bucket] === undefined) return;
+  rec.used[bucket] = Math.max(0, Number(rec.used[bucket] || 0) - n);
   rec.updatedAt = new Date().toISOString();
   writePayJson(ENTITLEMENTS_FILE, list);
 }

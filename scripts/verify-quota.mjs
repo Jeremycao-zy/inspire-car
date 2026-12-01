@@ -136,7 +136,7 @@ try {
     assert.equal(e.used.car, 1);
 
     await db.upsertEntitlement('qtest-lazy', {
-      plan: 'hobby',
+      plan: 'pack3',
       quota: { generation: 3 },
       quotaMode: 'add',
     });
@@ -144,6 +144,8 @@ try {
     assert.equal(e.used.car, 1, '加油包（add）应保留 used');
     assert.equal(e.quota.generation, 3);
     assert.equal(e.quota.car, 4);
+    assert.equal(e.periodEnd, future, '加油包不应改写订阅周期（否则会变成永不过期）');
+    assert.equal(e.plan, 'hobby', '加油包不应把会员等级覆盖成 pack3');
   });
 
   await check('bang=0 的免费用户首次即超额', async () => {
@@ -162,6 +164,90 @@ try {
     assert.equal(results2.filter((x) => x.ok).length, 1, '只应有 1 次成功');
     const e = await db.getEntitlement('qtest-race');
     assert.equal(e.used.car, 1);
+  });
+
+  /* ---------- 加油包通用池（generation） ---------- */
+
+  /** 造一个 free + 加油包的账号（quota 里多一个 generation 桶） */
+  async function seedFreeWithPack(uid, gen) {
+    await db.upsertEntitlement(uid, {
+      plan: 'free',
+      periodStart: new Date().toISOString(),
+      periodEnd: future,
+      quota: { ...db.FREE_PLAN_QUOTA },
+    });
+    await db.upsertEntitlement(uid, { plan: 'free', quota: { generation: gen }, quotaMode: 'add' });
+  }
+
+  await check('通用池：具体桶优先，用尽后回退 generation', async () => {
+    await seedFreeWithPack('qtest-gen', 3);
+    const first = await db.consumeQuota('qtest-gen', 'car');
+    assert.equal(first.ok, true);
+    assert.equal(first.source, 'plan', '第一次应走具体桶');
+    assert.equal(first.remaining, 0);
+
+    const second = await db.consumeQuota('qtest-gen', 'car');
+    assert.equal(second.ok, true, '具体桶用尽后应回退通用池');
+    assert.equal(second.source, 'generation');
+    assert.equal(second.remaining, 2);
+
+    const e = await db.getEntitlement('qtest-gen');
+    assert.equal(e.used.car, 1);
+    assert.equal(e.used.generation, 1);
+  });
+
+  await check('通用池：refund 按 source 退回正确桶', async () => {
+    await seedFreeWithPack('qtest-refund', 3);
+    await db.consumeQuota('qtest-refund', 'car'); // plan
+    const gen = await db.consumeQuota('qtest-refund', 'car'); // generation
+    assert.equal(gen.source, 'generation');
+
+    await db.refundQuota('qtest-refund', 'car', 1, 'generation');
+    let e = await db.getEntitlement('qtest-refund');
+    assert.equal(e.used.generation, 0, 'generation 应退回');
+    assert.equal(e.used.car, 1, 'car 不应被误退');
+
+    await db.refundQuota('qtest-refund', 'car', 1, 'plan');
+    e = await db.getEntitlement('qtest-refund');
+    assert.equal(e.used.car, 0, 'plan 桶应退回');
+    assert.equal(e.used.generation, 0);
+  });
+
+  await check('通用池：free 用户 bang=0 可用 generation 抵扣', async () => {
+    await seedFreeWithPack('qtest-banggen', 2);
+    const r = await db.consumeQuota('qtest-banggen', 'bang');
+    assert.equal(r.ok, true, 'bang 桶为 0 时应由通用池抵扣');
+    assert.equal(r.source, 'generation');
+    assert.equal(r.remaining, 1);
+    const e = await db.getEntitlement('qtest-banggen');
+    assert.equal(e.used.bang, undefined, 'bang 桶不应被记');
+    assert.equal(e.used.generation, 1);
+  });
+
+  await check('通用池：两桶都空才 QUOTA_EXCEEDED', async () => {
+    await seedFreeWithPack('qtest-exhaust', 1);
+    const first = await db.consumeQuota('qtest-exhaust', 'bang');
+    assert.equal(first.ok, true);
+    assert.equal(first.source, 'generation');
+    assert.equal(first.remaining, 0);
+    const second = await db.consumeQuota('qtest-exhaust', 'bang');
+    assert.equal(second.ok, false);
+    assert.equal(second.reason, 'QUOTA_EXCEEDED');
+  });
+
+  await check('通用池：无限额度不消耗 generation', async () => {
+    await db.upsertEntitlement('qtest-unlimited', {
+      plan: 'pro',
+      periodStart: new Date().toISOString(),
+      periodEnd: future,
+      quota: { ...PRO_QUOTA, generation: 2 },
+    });
+    const r = await db.consumeQuota('qtest-unlimited', 'recognize');
+    assert.equal(r.ok, true);
+    assert.equal(r.source, 'unlimited');
+    const e = await db.getEntitlement('qtest-unlimited');
+    assert.equal(e.used.recognize, undefined);
+    assert.equal(e.used.generation, undefined, '无限类型不应动通用池');
   });
 } finally {
   restore();
