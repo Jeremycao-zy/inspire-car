@@ -18,7 +18,14 @@ import { createClearanceReport } from './clearanceReport.js';
 import { renderMyWheels } from './myWheels.js';
 import { buildWheelStudio } from './wheelStudio.js';
 import { mountThemeToggle } from './theme.js';
-import { onQuotaChange, refreshQuota, remainingText, poolText } from './quota.js';
+import {
+  onQuotaChange,
+  refreshQuota,
+  remainingText,
+  remainingOf,
+  poolText,
+  poolRemaining,
+} from './quota.js';
 import {
   fenderStatus,
   groundClearanceStatus,
@@ -1125,6 +1132,49 @@ export function createPanel(app, mount) {
         ? ` · 轮位按拆解实测：轴距 ${g.wheelbase} / 前 ${g.trackFront} / 后 ${g.trackRear} mm`
         : '');
   }
+  /* 「重新拆解」按钮：远程 BANG 有额度才可用。
+   * 当前定价里所有档位 bang=0，只有买过加油包（通用池）才够扣——所以这里按实时权益
+   * 切换文案/禁用，避免出现一个点下去永远提示"次数已用完"、升级也解决不了的按钮。
+   * 无权益数据（未登录 / 接口不可用）时保持可用，交给现有登录引导处理。 */
+  const bangRetryBtn = el(
+    'button',
+    {
+      class: 'btn ghost',
+      onclick: async () => {
+        bangStatus.textContent = '正在提交拆解…';
+        const r = await app.bangCurrentCar();
+        syncBang();
+        if (!r) bangStatus.textContent = '拆解失败（详见提示）';
+      },
+    },
+    '重新拆解（消耗 1 次额度）'
+  );
+  function syncBangEntry() {
+    const bang = remainingOf('bang');
+    const pool = poolRemaining();
+    const known = bang != null || pool != null;
+    const usable =
+      !known ||
+      bang === -1 ||
+      (bang || 0) > 0 ||
+      pool === -1 ||
+      (pool || 0) > 0;
+    bangRetryBtn.disabled = !usable;
+    if (!usable) {
+      bangRetryBtn.textContent = '拆解额度不足（升级或购买加油包）';
+      bangRetryBtn.title = '当前方案不含 BANG 拆解次数；加油包次数也可以抵扣';
+      return;
+    }
+    bangRetryBtn.title = '';
+    if (bang === -1) bangRetryBtn.textContent = '重新拆解（不限次）';
+    else if ((bang || 0) > 0) bangRetryBtn.textContent = '重新拆解（消耗 1 次额度）';
+    else if (pool === -1 || (pool || 0) > 0) bangRetryBtn.textContent = '重新拆解（消耗 1 次加油包额度）';
+    else bangRetryBtn.textContent = '重新拆解（消耗 1 次额度）';
+  }
+  syncBangEntry();
+  // 权益变化（登录 / 支付到账 / 生成消耗）时同步按钮可用态
+  onQuotaChange(syncBangEntry);
+
   const bangBox = el(
     'div',
     { class: 'fine' },
@@ -1142,19 +1192,7 @@ export function createPanel(app, mount) {
     el(
       'div',
       { class: 'btn-row' },
-      el(
-        'button',
-        {
-          class: 'btn ghost',
-          onclick: async () => {
-            bangStatus.textContent = '正在提交拆解…';
-            const r = await app.bangCurrentCar();
-            syncBang();
-            if (!r) bangStatus.textContent = '拆解失败（详见提示）';
-          },
-        },
-        '重新拆解（消耗 1 次额度）'
-      ),
+      bangRetryBtn,
       el('button', { class: 'btn ghost', onclick: () => { app.clearBang(); syncBang(); } }, '清除拆解产物')
     ),
     bangStatus,

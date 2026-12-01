@@ -113,8 +113,25 @@ export function remainingText(kind) {
   if (remaining == null) return '';
   const total = cache.quota?.[kind];
   if (remaining === -1 || total === -1) return '不限次';
+  // total=0 = 当前套餐根本不含这项（如免费版不含轮毂生成、所有档位暂不含 BANG 拆解）。
+  // 不能显示「本月剩余 0 次」——用户会误以为额度用完了，其实是要升级/换方案。
+  if (total === 0) return '当前方案不含此额度';
   if (total > 0) return `本月剩余 ${remaining}/${total} 次`;
   return `本月剩余 ${remaining} 次`;
+}
+
+/** 单类剩余次数原始值（-1 = 不限，null = 无数据） */
+export function remainingOf(kind) {
+  if (!cache) return null;
+  const r = cache.remaining?.[kind];
+  return r == null ? null : Number(r);
+}
+
+/** 加油包通用池剩余（可选键；null = 无数据或没有加油包额度） */
+export function poolRemaining() {
+  if (!cache) return null;
+  const p = cache.remaining?.generation;
+  return p == null ? null : Number(p);
 }
 
 /**
@@ -300,7 +317,9 @@ export default {
   guardQuotaError,
   refreshQuota,
   remainingText,
+  remainingOf,
   poolText,
+  poolRemaining,
   onQuotaChange,
   getCachedEntitlement,
 };
