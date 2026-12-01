@@ -1,11 +1,16 @@
 /**
  * subscribe.js — 「订阅方案」弹窗
  *
- * 当前为纯前端展示：点击方案后提示"即将开通支付"。
- * 后续如需真实收款，可在此接入 Stripe / 微信支付等 SDK。
+ * 价格以服务端商品表（GET /api/pay/plans）为准；拉取失败时用前端 PLANS 降级展示。
+ * 付费档 / 加油包走微信支付 Native 扫码：下单 → 二维码 → 轮询订单 → 权益刷新。
  */
 
+import QRCode from 'qrcode';
 import './subscribe.css';
+import { getPlans, createOrder, getOrder, getEntitlement } from '../api/pay.js';
+import { isLoggedIn } from '../auth.js';
+import { showAuthOverlay } from './auth.js';
+import { createPayPanel } from './pay-ui.js';
 
 const PLANS = [
   {
@@ -64,11 +69,22 @@ const PLANS = [
   },
 ];
 
+const FALLBACK_EXTRAS = [
+  { id: 'pack3', name: '加油包 3次', priceFen: 900 },
+  { id: 'pack8', name: '加油包 8次', priceFen: 1900 },
+  { id: 'pack20', name: '加油包 20次', priceFen: 3900 },
+];
+
 const EXTRAS = [
-  '额度用完后可购买加油包（¥9/3次、¥19/8次、¥39/20次）。',
+  '额度用完后可购买加油包，随时补充生成次数。',
   '未订阅时默认走 DEMO 模式，不消耗真实额度。',
   '价格按当前 Hyper3D/Rodin、混元 3D、通义千问 vision 及 Railway 托管成本测算，后续随调用量可能微调。',
 ];
+
+const POLL_INTERVAL_MS = 2000;
+const POLL_TIMEOUT_MS = 5 * 60 * 1000;
+const PAID_STATUSES = ['PAID', 'FULFILLED'];
+const DEAD_STATUSES = ['CLOSED', 'CANCELLED', 'CANCELED', 'EXPIRED', 'FAILED', 'REFUNDED'];
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -87,7 +103,54 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+function yuan(fen) {
+  const value = Number(fen || 0) / 100;
+  return `¥${Number.isInteger(value) ? value : value.toFixed(2)}`;
+}
+
+function normalizePlans(serverPlans) {
+  if (!Array.isArray(serverPlans)) return null;
+  return serverPlans.map((p) => {
+    const local = PLANS.find((x) => x.id === p.id) || {};
+    const amountFen = Number(p.priceFen ?? 0);
+    return {
+      id: p.id,
+      name: p.name || local.name || p.id,
+      desc: local.desc || '',
+      price: amountFen / 100,
+      unit: '¥',
+      cycle: p.cycle === 'month' ? '/ 月' : local.cycle || '',
+      recommended: !!p.recommended,
+      amountFen,
+      kind: 'plan',
+      btn: amountFen > 0 ? '选择此方案' : '当前可用',
+      variant: amountFen > 0 ? 'primary' : 'ghost',
+      features: local.features || [],
+    };
+  });
+}
+
+function normalizeExtras(serverExtras) {
+  if (!Array.isArray(serverExtras)) return null;
+  return serverExtras.map((e) => ({
+    id: e.id,
+    name: e.name || e.id,
+    price: Number(e.priceFen || 0) / 100,
+    amountFen: Number(e.priceFen || 0),
+    kind: 'extra',
+  }));
+}
+
+function fallbackPlans() {
+  return PLANS.map((p) => ({ ...p, amountFen: Math.round(p.price * 100), kind: 'plan' }));
+}
+
+function fallbackExtras() {
+  return FALLBACK_EXTRAS.map((e) => ({ ...e, price: e.priceFen / 100, kind: 'extra' }));
+}
+
 let activeModal = null;
+let activeSession = null;
 
 export function openPricingModal() {
   if (activeModal) {
@@ -96,7 +159,83 @@ export function openPricingModal() {
     return;
   }
 
-  const cards = PLANS.map((plan) => {
+  const state = {
+    closed: false,
+    plans: fallbackPlans(),
+    extras: fallbackExtras(),
+    flow: null,
+    body: null,
+    notice: null,
+    overlay: null,
+    onKey: null,
+  };
+  activeSession = state;
+
+  const closeBtn = el(
+    'button',
+    {
+      class: 'pricing-head__close',
+      type: 'button',
+      title: '关闭',
+      onClick: () => closeModal(state),
+    },
+    '×'
+  );
+
+  const head = el(
+    'div',
+    { class: 'pricing-head' },
+    el(
+      'div',
+      { class: 'pricing-head__text' },
+      el('h2', { class: 'pricing-head__title' }, '选择你的订阅方案'),
+      el(
+        'p',
+        { class: 'pricing-head__sub' },
+        '按当前 3D 生成、车型识别与云托管成本测算。订阅后解锁真实模型生成，未订阅仍可体验 DEMO 模式。'
+      )
+    ),
+    closeBtn
+  );
+
+  const notice = el('div', { class: 'pricing-notice', hidden: true }, '价格暂不可用，请稍后重试。');
+  state.notice = notice;
+
+  const body = el('div', { class: 'pricing-body' });
+  state.body = body;
+
+  const foot = el(
+    'div',
+    { class: 'pricing-foot' },
+    ...EXTRAS.map((text) => el('p', {}, `· ${text}`))
+  );
+
+  const modal = el('div', { class: 'pricing-modal' }, head, notice, body, foot);
+  const overlay = el('div', { class: 'pricing-overlay' }, modal);
+  state.overlay = overlay;
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) closeModal(state);
+  });
+
+  state.onKey = (e) => {
+    if (e.key === 'Escape') closeModal(state);
+  };
+
+  renderProducts(state);
+  document.body.appendChild(overlay);
+  document.addEventListener('keydown', state.onKey);
+  requestAnimationFrame(() => overlay.classList.add('active'));
+  document.body.style.overflow = 'hidden';
+  activeModal = overlay;
+
+  loadServerPlans(state);
+}
+
+function renderProducts(state) {
+  if (state.closed || state.flow || !state.body) return;
+
+  const cards = state.plans.map((plan) => {
     const priceDisplay =
       plan.price === 0
         ? [el('span', { class: 'num' }, '0'), el('span', { class: 'cycle' }, '免费')]
@@ -117,96 +256,209 @@ export function openPricingModal() {
       el('h3', { class: 'pricing-card__name' }, plan.name),
       el('p', { class: 'pricing-card__desc' }, plan.desc),
       el('div', { class: 'pricing-card__price' }, ...priceDisplay),
-      el('ul', { class: 'pricing-card__features' }, ...featureItems),
+      featureItems.length ? el('ul', { class: 'pricing-card__features' }, ...featureItems) : null,
       el(
         'button',
         {
           class: `pricing-card__btn ${plan.variant}`,
           type: 'button',
-          onClick: () => handleSelect(plan),
+          onClick: () => handleSelect(plan, state),
         },
         plan.btn
       )
     );
   });
 
-  const closeBtn = el(
-    'button',
-    { class: 'pricing-head__close', type: 'button', title: '关闭', onClick: closeModal },
-    '×'
+  const extraButtons = state.extras.map((extra) =>
+    el(
+      'button',
+      {
+        class: 'pricing-extra-btn',
+        type: 'button',
+        onClick: () => startPayment(extra, state),
+      },
+      `${extra.name} · ${yuan(extra.amountFen)}`
+    )
   );
 
-  const head = el(
-    'div',
-    { class: 'pricing-head' },
+  state.body.replaceChildren(
+    el('div', { class: 'pricing-grid' }, ...cards),
     el(
       'div',
-      { class: 'pricing-head__text' },
-      el('h2', { class: 'pricing-head__title' }, '选择你的订阅方案'),
-      el(
-        'p',
-        { class: 'pricing-head__sub' },
-        '按当前 3D 生成、车型识别与云托管成本测算。订阅后解锁真实模型生成，未订阅仍可体验 DEMO 模式。'
-      )
-    ),
-    closeBtn
+      { class: 'pricing-extras' },
+      el('div', { class: 'pricing-extras__title' }, '额度加油包'),
+      el('div', { class: 'pricing-extras__list' }, ...extraButtons)
+    )
   );
-
-  const grid = el('div', { class: 'pricing-grid' }, ...cards);
-
-  const foot = el(
-    'div',
-    { class: 'pricing-foot' },
-    ...EXTRAS.map((text) => el('p', {}, `· ${text}`))
-  );
-
-  const modal = el('div', { class: 'pricing-modal' }, head, grid, foot);
-  const overlay = el('div', { class: 'pricing-overlay' }, modal);
-
-  // 点击遮罩关闭
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) closeModal();
-  });
-
-  // ESC 关闭
-  function onKey(e) {
-    if (e.key === 'Escape') closeModal();
-  }
-
-  function closeModal() {
-    overlay.classList.remove('active');
-    document.body.style.overflow = '';
-    setTimeout(() => {
-      overlay.remove();
-      activeModal = null;
-    }, 260);
-    document.removeEventListener('keydown', onKey);
-  }
-
-  document.body.appendChild(overlay);
-  document.addEventListener('keydown', onKey);
-
-  // 强制重排以触发进入动画
-  requestAnimationFrame(() => overlay.classList.add('active'));
-  document.body.style.overflow = 'hidden';
-
-  activeModal = overlay;
 }
 
-function handleSelect(plan) {
-  // 当前无真实支付，先给用户一个友好提示
-  // 将来可在此跳转 Stripe Checkout / 微信支付收银台
-  if (plan.id === 'free') {
+function handleSelect(plan, state) {
+  if (plan.id === 'free' || plan.amountFen <= 0) {
     showToast('免费版已可用，上传照片即可开始体验。');
     return;
   }
-  showToast(
-    `你选择了「${plan.name}」。支付功能即将上线，我们会尽快开通。当前可先使用免费版体验完整流程。`
-  );
+  startPayment(plan, state);
+}
+
+async function loadServerPlans(state) {
+  try {
+    const data = await getPlans();
+    if (state.closed) return;
+    const plans = normalizePlans(data?.plans);
+    const extras = normalizeExtras(data?.extras);
+    if (plans) state.plans = plans;
+    if (extras) state.extras = extras;
+    if (state.notice) state.notice.hidden = true;
+    renderProducts(state);
+  } catch {
+    if (state.closed) return;
+    if (state.notice) state.notice.hidden = false;
+    showToast('价格暂不可用，请稍后重试');
+  }
+}
+
+async function startPayment(product, state, { skipLoginCheck = false } = {}) {
+  if (state.closed) return;
+  if (!skipLoginCheck && !isLoggedIn()) {
+    showToast('请先登录，再购买订阅或加油包。');
+    showAuthOverlay(() => startPayment(product, state, { skipLoginCheck: true }));
+    return;
+  }
+
+  stopPolling(state);
+  state.flow = { product, orderId: null, timer: null, panel: null };
+  const panel = createPayPanel({
+    product,
+    onBack: () => backToList(state),
+    onRetry: () => startPayment(product, state),
+    onDone: () => closeModal(state),
+  });
+  state.flow.panel = panel;
+  state.body.replaceChildren(panel.root);
+  panel.update({ state: 'loading', message: '正在创建订单…' });
+
+  let order;
+  try {
+    order = await createOrder({ planId: product.id, scene: 'native' });
+  } catch (e) {
+    if (state.closed) return;
+    const code = e?.code || e?.data?.error;
+    if (code === 'PAY_NOT_CONFIGURED') {
+      panel.update({ state: 'unconfigured' });
+    } else {
+      const message = e?.message || '下单失败，请稍后重试。';
+      panel.update({ state: 'failed', message });
+      showToast(message);
+    }
+    return;
+  }
+
+  if (state.closed || state.flow?.product !== product) return;
+  const { orderId, codeUrl } = order || {};
+  if (!orderId || !codeUrl) {
+    panel.update({ state: 'failed', message: '支付信息不完整，请重试。' });
+    return;
+  }
+  state.flow.orderId = orderId;
+
+  let qrSrc = '';
+  try {
+    qrSrc = await QRCode.toDataURL(codeUrl, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 224,
+      color: { dark: '#000000', light: '#FFFFFF' },
+    });
+  } catch (e) {
+    console.warn('[pay] 二维码生成失败：', e?.message || e);
+  }
+
+  if (state.closed || state.flow?.orderId !== orderId) return;
+  panel.update({ state: 'qrcode', qrSrc, orderId, amountFen: product.amountFen });
+  startPolling(state, orderId, panel);
+}
+
+function startPolling(state, orderId, panel) {
+  stopPolling(state);
+  const startedAt = Date.now();
+  let consecutiveErrors = 0;
+
+  const tick = async () => {
+    if (state.closed || state.flow?.orderId !== orderId) return;
+    if (Date.now() - startedAt >= POLL_TIMEOUT_MS) {
+      panel.update({ state: 'failed', message: '支付状态未确认，请稍后在订单中查询。' });
+      return;
+    }
+
+    try {
+      const data = await getOrder(orderId);
+      consecutiveErrors = 0;
+      const status = String(data?.status || '').toUpperCase();
+      if (PAID_STATUSES.includes(status)) {
+        stopPolling(state);
+        panel.update({ state: 'success' });
+        refreshEntitlement();
+        return;
+      }
+      if (DEAD_STATUSES.includes(status)) {
+        stopPolling(state);
+        panel.update({ state: 'failed', message: '订单已关闭或支付未成功，请重新下单。' });
+        return;
+      }
+    } catch {
+      consecutiveErrors += 1;
+      if (consecutiveErrors >= 8) {
+        stopPolling(state);
+        panel.update({ state: 'failed', message: '订单状态查询失败，请稍后在订单中查询。' });
+        return;
+      }
+    }
+
+    if (state.closed || state.flow?.orderId !== orderId) return;
+    state.flow.timer = setTimeout(tick, POLL_INTERVAL_MS);
+  };
+
+  state.flow.timer = setTimeout(tick, POLL_INTERVAL_MS);
+}
+
+function stopPolling(state) {
+  if (state?.flow?.timer) {
+    clearTimeout(state.flow.timer);
+    state.flow.timer = null;
+  }
+}
+
+function backToList(state) {
+  if (state.closed) return;
+  stopPolling(state);
+  state.flow = null;
+  renderProducts(state);
+}
+
+async function refreshEntitlement() {
+  try {
+    const data = await getEntitlement();
+    window.dispatchEvent(new CustomEvent('pay:entitlement', { detail: data?.entitlement || null }));
+  } catch {
+    // 权益最终以服务端回调为准；刷新失败不影响支付成功提示
+  }
+}
+
+function closeModal(state) {
+  if (state.closed) return;
+  state.closed = true;
+  stopPolling(state);
+  if (state.onKey) document.removeEventListener('keydown', state.onKey);
+  document.body.style.overflow = '';
+  state.overlay.classList.remove('active');
+  setTimeout(() => {
+    state.overlay.remove();
+    if (activeSession === state) activeSession = null;
+    if (activeModal === state.overlay) activeModal = null;
+  }, 260);
 }
 
 function showToast(message) {
-  // 复用简单的全局 toast，没有则创建一个
   let toast = document.getElementById('gb-toast');
   if (!toast) {
     toast = el('div', {
@@ -226,7 +478,8 @@ function showToast(message) {
     toast.style.visibility = 'visible';
     toast.style.transform = 'translateX(-50%) translateY(0)';
   });
-  setTimeout(() => {
+  clearTimeout(toast._hideTimer);
+  toast._hideTimer = setTimeout(() => {
     toast.style.opacity = '0';
     toast.style.visibility = 'hidden';
     toast.style.transform = 'translateX(-50%) translateY(20px)';

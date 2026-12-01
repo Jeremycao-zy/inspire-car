@@ -25,6 +25,7 @@
     "https-proxy-agent": "^9.1.0",
     "ip2region": "^2.3.0",
     "pg": "^8.23.0",
+    "qrcode": "^1.5.4",
     "three": "^0.160.1"
   },
   "devDependencies": {
