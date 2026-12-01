@@ -45,7 +45,7 @@ function featuresFor(quota) {
 const FALLBACK_QUOTA = {
   free: { car: 2, wheel: 0, recognize: -1, bang: 0, plans: 1 },
   hobby: { car: 4, wheel: 2, recognize: -1, bang: 0, plans: 20 },
-  pro: { car: 8, wheel: 4, recognize: -1, bang: 0, plans: -1 },
+  pro: { car: 12, wheel: 6, recognize: -1, bang: 0, plans: -1 },
 };
 
 const PLANS = [

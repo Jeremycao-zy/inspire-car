@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as db from '../server/db.mjs';
+import * as pricing from '../server/pricing.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FILE = path.join(ROOT, '.cache', 'pay', 'entitlements.json');
@@ -280,6 +281,61 @@ try {
     const e = await db.getEntitlement('qtest-unlimited');
     assert.equal(e.used.recognize, undefined);
     assert.equal(e.used.generation, undefined, '无限类型不应动通用池');
+  });
+
+  /* ---------- 定价梯度（防止改额度改出倒挂） ---------- */
+
+  await check('定价梯度：付费订阅单价严格递减，加油包单价高于所有订阅', async () => {
+    const paid = pricing.PAY_PLANS.filter((p) => p.priceFen > 0);
+    assert.ok(paid.length >= 2, '至少要有两档付费订阅才能比梯度');
+
+    const units = paid.map((p) => ({
+      id: p.id,
+      total: pricing.totalMonthlyGenerations(p),
+      unit: pricing.unitPriceOf(p),
+    }));
+    for (const u of units) {
+      assert.ok(u.total > 0, `${u.id} 的 car+wheel 总次数必须 > 0，否则单价无从计算`);
+      assert.ok(u.unit > 0, `${u.id} 的单价必须 > 0`);
+    }
+    // 严格递减：hobby > pro（按 car+wheel 总次数算，不在分母里只算 car）
+    for (let i = 1; i < units.length; i++) {
+      assert.ok(
+        units[i].unit < units[i - 1].unit,
+        `${units[i].id} 单价 ¥${units[i].unit.toFixed(2)} 必须低于 ${units[i - 1].id} 的 ¥${units[i - 1].unit.toFixed(2)}（按 car+wheel 总次数算）`
+      );
+    }
+    // 加油包单价必须高于所有订阅档位，否则没人订阅
+    const maxSubUnit = Math.max(...units.map((u) => u.unit));
+    for (const extra of pricing.PAY_EXTRAS) {
+      const times = Number(extra.quota?.generation) || 0;
+      assert.ok(times > 0, `${extra.id} 的 generation 次数必须 > 0`);
+      const unit = extra.priceFen / 100 / times;
+      assert.ok(
+        unit > maxSubUnit,
+        `${extra.id} 单价 ¥${unit.toFixed(2)} 必须高于所有订阅档位（最高 ¥${maxSubUnit.toFixed(2)}）`
+      );
+    }
+  });
+
+  await check('定价单一真值：free 档 quota 必须等于 db.FREE_PLAN_QUOTA', async () => {
+    const free = pricing.PAY_PLANS.find((p) => p.id === 'free');
+    assert.ok(free, '商品表必须包含 free 档');
+    assert.deepEqual(free.quota, db.FREE_PLAN_QUOTA, 'free 额度只能来自 db.FREE_PLAN_QUOTA，不得另写一份');
+  });
+
+  await check('已下架商品：不出现在商品表，但发货查询仍可用', async () => {
+    const listedIds = [...pricing.PAY_PLANS, ...pricing.PAY_EXTRAS].map((p) => p.id);
+    const legacyIds = Object.keys(pricing.LEGACY_PRODUCTS);
+    assert.ok(legacyIds.length > 0, '应当存在已下架商品（pack8/pack20）');
+    for (const id of legacyIds) {
+      assert.ok(!listedIds.includes(id), `${id} 已下架，不得出现在对外商品表`);
+      assert.equal(pricing.findPayProduct(id), null, `${id} 不得再被下单（findPayProduct 应返回 null）`);
+      assert.ok(
+        pricing.findPayProductForFulfillment(id),
+        `${id} 历史订单回调发货必须仍能查到规格，否则用户付了钱拿不到货`
+      );
+    }
   });
 } finally {
   restore();
