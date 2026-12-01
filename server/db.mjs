@@ -182,6 +182,55 @@ async function migrate() {
   `);
   await pool.query('CREATE INDEX IF NOT EXISTS plans_owner ON plans (owner)');
 
+  // 微信支付：订单 / 幂等通知 / 用户权益。全部 CREATE TABLE IF NOT EXISTS，重复部署安全。
+  // status 约定：CREATED → PAYING → PAID → FULFILLED；异常终态 CLOSED / REFUNDED。
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS orders (
+      out_trade_no    TEXT PRIMARY KEY,
+      uid             TEXT NOT NULL,
+      product_id      TEXT NOT NULL,
+      scene           TEXT NOT NULL,
+      amount_fen      INTEGER NOT NULL,
+      status          TEXT NOT NULL DEFAULT 'CREATED',
+      prepay_id       TEXT,
+      code_url        TEXT,
+      transaction_id  TEXT,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+      paid_at         TIMESTAMPTZ,
+      expires_at      TIMESTAMPTZ
+    )
+  `);
+  await pool.query('CREATE INDEX IF NOT EXISTS orders_uid ON orders (uid)');
+  await pool.query('CREATE INDEX IF NOT EXISTS orders_status ON orders (status)');
+  // 兼容旧库：若表已存在但缺列，幂等补齐
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS prepay_id TEXT');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS code_url TEXT');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS transaction_id TEXT');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ');
+  await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pay_notifications (
+      notification_id TEXT PRIMARY KEY,
+      event_type      TEXT,
+      out_trade_no    TEXT,
+      transaction_id  TEXT,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS entitlements (
+      uid           TEXT PRIMARY KEY,
+      plan          TEXT NOT NULL,
+      period_start  TIMESTAMPTZ,
+      period_end    TIMESTAMPTZ,
+      quota         JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  await pool.query('ALTER TABLE entitlements ADD COLUMN IF NOT EXISTS quota JSONB NOT NULL DEFAULT \'{}\'::jsonb');
+
   // 社区模块：论坛主题 / 论坛回复 / 资讯（自动更新内容）
   // category 约定：
   //   forum_topics.category ∈ { chat(改装交流), help(求助), show(展示) }
@@ -257,10 +306,14 @@ const PLANS_DIR = path.join(ROOT, '.cache', 'plans');
 const OT_DIR = path.join(ROOT, '.cache', 'otp');
 const FORUM_DIR = path.join(ROOT, '.cache', 'forum');
 const NEWS_DIR = path.join(ROOT, '.cache', 'news');
+const PAY_DIR = path.join(ROOT, '.cache', 'pay');
 const USERS_FILE = path.join(USERS_DIR, 'users.json');
 const FORUM_TOPICS_FILE = path.join(FORUM_DIR, 'topics.json');
 const FORUM_REPLIES_FILE = path.join(FORUM_DIR, 'replies.json');
 const NEWS_FILE = path.join(NEWS_DIR, 'news.json');
+const ORDERS_FILE = path.join(PAY_DIR, 'orders.json');
+const PAY_NOTIFICATIONS_FILE = path.join(PAY_DIR, 'notifications.json');
+const ENTITLEMENTS_FILE = path.join(PAY_DIR, 'entitlements.json');
 
 function ensureJsonDirs() {
   try {
@@ -271,6 +324,7 @@ function ensureJsonDirs() {
     fs.mkdirSync(OT_DIR, { recursive: true });
     fs.mkdirSync(FORUM_DIR, { recursive: true });
     fs.mkdirSync(NEWS_DIR, { recursive: true });
+    fs.mkdirSync(PAY_DIR, { recursive: true });
   } catch {
     /* ignore */
   }
@@ -1565,4 +1619,260 @@ export async function seedNewsIfEmpty() {
   if (news.length > 0) return;
   const seeded = buildNewsSeed().map((n, i) => ({ id: i + 1, media: n.media || [], ...n }));
   writeNewsJson(seeded);
+}
+
+/* ------------------------- 微信支付：订单 / 通知 / 权益 ------------------------- */
+/*
+ * SQL 模式用 orders / pay_notifications / entitlements 三张表（见 migrate）。
+ * JSON 模式落 .cache/pay/*.json，三个文件各自整体读写；Node 单线程下同步
+ * read→write 不会被打断，因此 notification_id 去重在两种模式下都是原子的。
+ */
+
+function readPayJson(file) {
+  try {
+    const v = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePayJson(file, list) {
+  fs.mkdirSync(PAY_DIR, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(list, null, 2), { mode: 0o600 });
+}
+
+function orderRow(r) {
+  if (!r) return null;
+  return {
+    outTradeNo: r.out_trade_no,
+    uid: r.uid,
+    productId: r.product_id,
+    scene: r.scene,
+    amountFen: Number(r.amount_fen),
+    status: r.status,
+    prepayId: r.prepay_id || null,
+    codeUrl: r.code_url || null,
+    transactionId: r.transaction_id || null,
+    createdAt: iso(r.created_at),
+    paidAt: iso(r.paid_at),
+    expiresAt: iso(r.expires_at),
+  };
+}
+
+/** 创建订单（调用方生成 out_trade_no） */
+export async function createPayOrder(record) {
+  if (dbMode === 'sql') {
+    await pool.query(
+      `INSERT INTO orders (out_trade_no, uid, product_id, scene, amount_fen, status, prepay_id, code_url, created_at, expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now(),$9)`,
+      [
+        record.outTradeNo,
+        record.uid,
+        record.productId,
+        record.scene,
+        record.amountFen,
+        record.status || 'CREATED',
+        record.prepayId || null,
+        record.codeUrl || null,
+        record.expiresAt || null,
+      ]
+    );
+    return;
+  }
+  const orders = readPayJson(ORDERS_FILE);
+  orders.push({
+    out_trade_no: record.outTradeNo,
+    uid: record.uid,
+    product_id: record.productId,
+    scene: record.scene,
+    amount_fen: record.amountFen,
+    status: record.status || 'CREATED',
+    prepay_id: record.prepayId || null,
+    code_url: record.codeUrl || null,
+    transaction_id: null,
+    created_at: new Date().toISOString(),
+    paid_at: null,
+    expires_at: record.expiresAt || null,
+  });
+  writePayJson(ORDERS_FILE, orders);
+}
+
+/** 按商户订单号查单 */
+export async function getPayOrder(outTradeNo) {
+  if (!outTradeNo) return null;
+  if (dbMode === 'sql') {
+    const r = await pool.query('SELECT * FROM orders WHERE out_trade_no=$1', [String(outTradeNo)]);
+    return orderRow(r.rows[0]);
+  }
+  const o = readPayJson(ORDERS_FILE).find((x) => x.out_trade_no === String(outTradeNo));
+  return orderRow(o);
+}
+
+/** 更新下单结果（prepay_id / code_url），不改状态 */
+export async function attachPayCredentials(outTradeNo, { prepayId, codeUrl } = {}) {
+  if (dbMode === 'sql') {
+    await pool.query(
+      'UPDATE orders SET prepay_id=$2, code_url=$3, status=$4 WHERE out_trade_no=$1',
+      [outTradeNo, prepayId || null, codeUrl || null, 'PAYING']
+    );
+    return;
+  }
+  const orders = readPayJson(ORDERS_FILE);
+  const o = orders.find((x) => x.out_trade_no === outTradeNo);
+  if (!o) return;
+  o.prepay_id = prepayId || null;
+  o.code_url = codeUrl || null;
+  o.status = 'PAYING';
+  writePayJson(ORDERS_FILE, orders);
+}
+
+/** 下单失败时关单（仅影响未支付订单） */
+export async function closePayOrder(outTradeNo) {
+  if (dbMode === 'sql') {
+    await pool.query(
+      "UPDATE orders SET status='CLOSED' WHERE out_trade_no=$1 AND status IN ('CREATED','PAYING')",
+      [outTradeNo]
+    );
+    return;
+  }
+  const orders = readPayJson(ORDERS_FILE);
+  const o = orders.find((x) => x.out_trade_no === outTradeNo);
+  if (o && ['CREATED', 'PAYING'].includes(o.status)) {
+    o.status = 'CLOSED';
+    writePayJson(ORDERS_FILE, orders);
+  }
+}
+
+/**
+ * 状态机：仅 CREATED/PAYING → PAID。返回 true 表示本次真正发生跃迁（可发货）。
+ * 已 PAID / 已关闭 / 不存在的订单一律返回 false，保证回调重复到达也不会重复发货。
+ */
+export async function markPayOrderPaid(outTradeNo, { transactionId, paidAt } = {}) {
+  const at = paidAt || new Date().toISOString();
+  if (dbMode === 'sql') {
+    const r = await pool.query(
+      `UPDATE orders SET status='PAID', transaction_id=$2, paid_at=$3
+       WHERE out_trade_no=$1 AND status IN ('CREATED','PAYING')`,
+      [outTradeNo, transactionId || null, at]
+    );
+    return r.rowCount > 0;
+  }
+  const orders = readPayJson(ORDERS_FILE);
+  const o = orders.find((x) => x.out_trade_no === outTradeNo);
+  if (!o || !['CREATED', 'PAYING'].includes(o.status)) return false;
+  o.status = 'PAID';
+  o.transaction_id = transactionId || null;
+  o.paid_at = at;
+  writePayJson(ORDERS_FILE, orders);
+  return true;
+}
+
+/** 标记权益已发放（PAID → FULFILLED） */
+export async function markPayOrderFulfilled(outTradeNo) {
+  if (dbMode === 'sql') {
+    await pool.query("UPDATE orders SET status='FULFILLED' WHERE out_trade_no=$1 AND status='PAID'", [outTradeNo]);
+    return;
+  }
+  const orders = readPayJson(ORDERS_FILE);
+  const o = orders.find((x) => x.out_trade_no === outTradeNo);
+  if (o && o.status === 'PAID') {
+    o.status = 'FULFILLED';
+    writePayJson(ORDERS_FILE, orders);
+  }
+}
+
+/**
+ * 通知幂等插入。返回 true = 首次到达需处理；false = 重复通知直接丢弃。
+ */
+export async function insertPayNotification(record) {
+  if (!record || !record.notificationId) return false;
+  if (dbMode === 'sql') {
+    const r = await pool.query(
+      `INSERT INTO pay_notifications (notification_id, event_type, out_trade_no, transaction_id)
+       VALUES ($1,$2,$3,$4) ON CONFLICT (notification_id) DO NOTHING`,
+      [
+        record.notificationId,
+        record.eventType || null,
+        record.outTradeNo || null,
+        record.transactionId || null,
+      ]
+    );
+    return r.rowCount > 0;
+  }
+  const list = readPayJson(PAY_NOTIFICATIONS_FILE);
+  if (list.some((n) => n.notification_id === record.notificationId)) return false;
+  list.push({
+    notification_id: record.notificationId,
+    event_type: record.eventType || null,
+    out_trade_no: record.outTradeNo || null,
+    transaction_id: record.transactionId || null,
+    created_at: new Date().toISOString(),
+  });
+  writePayJson(PAY_NOTIFICATIONS_FILE, list);
+  return true;
+}
+
+function entitlementRow(r) {
+  if (!r) return null;
+  return {
+    uid: r.uid,
+    plan: r.plan,
+    periodStart: iso(r.period_start ?? r.periodStart),
+    periodEnd: iso(r.period_end ?? r.periodEnd),
+    quota: r.quota && typeof r.quota === 'object' ? r.quota : {},
+    updatedAt: iso(r.updated_at ?? r.updatedAt),
+  };
+}
+
+/** 查用户权益；不存在返回 null（调用方按免费版兜底） */
+export async function getEntitlement(uid) {
+  if (!uid) return null;
+  if (dbMode === 'sql') {
+    const r = await pool.query('SELECT * FROM entitlements WHERE uid=$1', [String(uid)]);
+    return entitlementRow(r.rows[0]);
+  }
+  return entitlementRow(readPayJson(ENTITLEMENTS_FILE).find((e) => e.uid === String(uid)));
+}
+
+/**
+ * 发放/更新权益。quotaMode='add' 时与现有额度逐项相加（加油包），否则覆盖（订阅）。
+ * 幂等由 notification_id 去重 + 订单状态机保证，这里不再做重复发放判断。
+ */
+export async function upsertEntitlement(uid, { plan, periodStart, periodEnd, quota, quotaMode } = {}) {
+  if (!uid) return null;
+  let finalQuota = quota && typeof quota === 'object' ? { ...quota } : {};
+  if (quotaMode === 'add') {
+    const current = await getEntitlement(uid);
+    const merged = { ...(current?.quota || {}) };
+    for (const [k, v] of Object.entries(finalQuota)) {
+      merged[k] = (Number(merged[k]) || 0) + (Number(v) || 0);
+    }
+    finalQuota = merged;
+  }
+  if (dbMode === 'sql') {
+    await pool.query(
+      `INSERT INTO entitlements (uid, plan, period_start, period_end, quota, updated_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,now())
+       ON CONFLICT (uid) DO UPDATE SET
+         plan=EXCLUDED.plan, period_start=EXCLUDED.period_start,
+         period_end=EXCLUDED.period_end, quota=EXCLUDED.quota, updated_at=now()`,
+      [String(uid), String(plan || 'free'), periodStart || null, periodEnd || null, JSON.stringify(finalQuota)]
+    );
+    return getEntitlement(uid);
+  }
+  const list = readPayJson(ENTITLEMENTS_FILE);
+  const idx = list.findIndex((e) => e.uid === String(uid));
+  const next = {
+    uid: String(uid),
+    plan: String(plan || 'free'),
+    periodStart: periodStart || null,
+    periodEnd: periodEnd || null,
+    quota: finalQuota,
+    updatedAt: new Date().toISOString(),
+  };
+  if (idx >= 0) list[idx] = next;
+  else list.push(next);
+  writePayJson(ENTITLEMENTS_FILE, list);
+  return entitlementRow(next);
 }

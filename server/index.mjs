@@ -37,6 +37,7 @@ import * as higen from './higen3d.mjs';
 import * as auth from './auth.mjs';
 import * as oauth from './oauth.mjs';
 import * as wechatMini from './wechatMini.mjs';
+import * as pay from './pay.mjs';
 import * as db from './db.mjs';
 import * as wheels from './wheels.mjs';
 import * as newsBot from './newsBot.mjs';
@@ -1918,6 +1919,291 @@ async function handleAuthWechatMini(req, res) {
   }
 }
 
+/* ------------------------- 微信支付：商品 / 订单 / 回调 ------------------------- */
+/*
+ * 价格只认这里的服务端表，前端传来的任何金额一律忽略。
+ * quota 约定：-1 = 无限；次数型额度按自然月发放，加油包累加。
+ */
+const PAY_PLANS = [
+  {
+    id: 'free',
+    name: '免费体验',
+    cycle: 'month',
+    priceFen: 0,
+    recommended: false,
+    quota: { car: 1, wheel: 1, recognize: 1, bang: 0, plans: 1 },
+  },
+  {
+    id: 'hobby',
+    name: '改装爱好者',
+    cycle: 'month',
+    priceFen: 2900,
+    recommended: true,
+    quota: { car: 4, wheel: 8, recognize: -1, bang: 1, plans: 10 },
+  },
+  {
+    id: 'pro',
+    name: '改装工作室',
+    cycle: 'month',
+    priceFen: 7900,
+    recommended: false,
+    quota: { car: 12, wheel: 25, recognize: -1, bang: 4, plans: -1 },
+  },
+];
+const PAY_EXTRAS = [
+  { id: 'pack3', name: '加油包 3次', priceFen: 900, quota: { generation: 3 } },
+  { id: 'pack8', name: '加油包 8次', priceFen: 1900, quota: { generation: 8 } },
+  { id: 'pack20', name: '加油包 20次', priceFen: 3900, quota: { generation: 20 } },
+];
+const PAY_PLAN_TTL_MS = 30 * 24 * 3600 * 1000; // 订阅有效期 30 天
+
+function findPayProduct(planId) {
+  return PAY_PLANS.find((p) => p.id === planId) || PAY_EXTRAS.find((p) => p.id === planId) || null;
+}
+
+/** 凭证未配置时统一返回明确错误（HTTP 200，沿用项目 fail-soft 约定） */
+function payNotConfigured(res) {
+  sendJson(res, 200, {
+    ok: false,
+    error: 'PAY_NOT_CONFIGURED',
+    message: '微信支付尚未配置，请联系管理员',
+  });
+}
+
+/** GET /api/pay/plans —— 服务端权威商品表 */
+async function handlePayPlans(req, res) {
+  sendJson(res, 200, { ok: true, plans: PAY_PLANS, extras: PAY_EXTRAS });
+}
+
+/** POST /api/pay/orders —— 登录校验 + 服务端定价 + 下单 */
+async function handlePayCreateOrder(req, res) {
+  const uid = await authUid(req);
+  if (!uid) {
+    sendJson(res, 401, { error: 'auth required', code: 'unauthorized' });
+    return;
+  }
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (e) {
+    sendJson(res, 400, { error: e.message });
+    return;
+  }
+  const planId = String(body?.planId || '');
+  const scene = String(body?.scene || 'native');
+  if (scene !== 'native' && scene !== 'jsapi') {
+    sendJson(res, 400, { ok: false, error: 'INVALID_SCENE', message: 'scene 仅支持 native 或 jsapi' });
+    return;
+  }
+  const product = findPayProduct(planId);
+  if (!product) {
+    sendJson(res, 400, { ok: false, error: 'INVALID_PRODUCT', message: '未知的订阅方案' });
+    return;
+  }
+  if (product.priceFen <= 0) {
+    sendJson(res, 400, { ok: false, error: 'FREE_PLAN_NO_PAYMENT', message: '免费方案无需下单' });
+    return;
+  }
+  if (!pay.isConfigured()) {
+    payNotConfigured(res);
+    return;
+  }
+
+  const outTradeNo =
+    'IC' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(4).toString('hex').toUpperCase();
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  const description = `INSPIRE CAR - ${product.name}`;
+  const notifyUrl = (process.env.WXPAY_NOTIFY_URL || '').trim() || `${apiBase(req)}/api/pay/notify`;
+  const attach = JSON.stringify({ uid, planId }).slice(0, 127);
+
+  try {
+    await db.createPayOrder({
+      outTradeNo,
+      uid,
+      productId: planId,
+      scene,
+      amountFen: product.priceFen,
+      status: 'CREATED',
+      expiresAt,
+    });
+  } catch (e) {
+    console.error('[pay] 建单落库失败：', e?.message || e);
+    sendJson(res, 500, { ok: false, error: 'ORDER_CREATE_FAILED', message: '订单创建失败' });
+    return;
+  }
+
+  try {
+    if (scene === 'native') {
+      const { codeUrl } = await pay.nativeOrder({
+        description,
+        outTradeNo,
+        amountFen: product.priceFen,
+        notifyUrl,
+        attach,
+      });
+      await db.attachPayCredentials(outTradeNo, { codeUrl });
+      sendJson(res, 200, { ok: true, orderId: outTradeNo, status: 'PAYING', codeUrl });
+      return;
+    }
+    const openid = String(body?.openid || '').trim();
+    const { payParams } = await pay.jsapiOrder({
+      description,
+      outTradeNo,
+      amountFen: product.priceFen,
+      payerOpenid: openid,
+      notifyUrl,
+      attach,
+    });
+    const prepayId = String(payParams.package || '').replace(/^prepay_id=/, '');
+    await db.attachPayCredentials(outTradeNo, { prepayId });
+    sendJson(res, 200, { ok: true, orderId: outTradeNo, status: 'PAYING', ...payParams });
+  } catch (e) {
+    await db.closePayOrder(outTradeNo).catch(() => {});
+    const code = e?.code || 'PAY_ORDER_FAILED';
+    console.error('[pay] 下单失败：', code, e?.message || e);
+    sendJson(res, code === 'OPENID_REQUIRED' ? 400 : 502, {
+      ok: false,
+      error: code,
+      message: e?.message || '微信支付下单失败',
+    });
+  }
+}
+
+/** GET /api/pay/orders/:id —— 轮询状态，只返回状态字段 */
+async function handlePayGetOrder(req, res, u) {
+  const uid = await authUid(req);
+  if (!uid) {
+    sendJson(res, 401, { error: 'auth required', code: 'unauthorized' });
+    return;
+  }
+  const orderId = decodeURIComponent(u.pathname.slice('/api/pay/orders/'.length));
+  const order = await db.getPayOrder(orderId);
+  if (!order || order.uid !== uid) {
+    sendJson(res, 404, { ok: false, error: 'ORDER_NOT_FOUND' });
+    return;
+  }
+  sendJson(res, 200, {
+    ok: true,
+    orderId: order.outTradeNo,
+    status: order.status,
+    paidAt: order.paidAt,
+  });
+}
+
+/** POST /api/pay/notify —— 微信支付回调：验签 → 解密 → 幂等 → 发货 */
+async function handlePayNotify(req, res) {
+  try {
+    const raw = await pay.readRawBody(req);
+    const verified = pay.verifyNotify(req.headers, raw);
+    if (!verified.ok) {
+      sendJson(res, 401, { code: 'FAIL', message: verified.error });
+      return;
+    }
+    let notification;
+    try {
+      notification = JSON.parse(raw.toString('utf8'));
+    } catch {
+      sendJson(res, 400, { code: 'FAIL', message: 'INVALID_JSON' });
+      return;
+    }
+    let resource;
+    try {
+      resource = pay.decryptResource(notification.resource);
+    } catch (e) {
+      sendJson(res, 400, { code: 'FAIL', message: e?.code || 'DECRYPT_FAILED' });
+      return;
+    }
+    const notificationId = String(notification.id || '');
+    const outTradeNo = String(resource.out_trade_no || '');
+    const transactionId = String(resource.transaction_id || '');
+
+    // 非支付成功事件直接 ACK，避免微信无限重试
+    if (resource.event_type !== 'TRANSACTION.SUCCESS' || resource.trade_state !== 'SUCCESS') {
+      sendJson(res, 200, { code: 'SUCCESS', message: '成功' });
+      return;
+    }
+
+    const order = await db.getPayOrder(outTradeNo);
+    if (!order) {
+      sendJson(res, 404, { code: 'FAIL', message: 'ORDER_NOT_FOUND' });
+      return;
+    }
+    // 金额必须与服务端订单一致，防止篡改
+    if (Number(resource.amount?.total || 0) !== order.amountFen) {
+      sendJson(res, 400, { code: 'FAIL', message: 'AMOUNT_MISMATCH' });
+      return;
+    }
+
+    // 通知去重：重复回调直接 ACK，不再发货
+    const isNew = await db.insertPayNotification({
+      notificationId,
+      eventType: resource.event_type,
+      outTradeNo,
+      transactionId,
+    });
+    if (!isNew) {
+      sendJson(res, 200, { code: 'SUCCESS', message: '成功' });
+      return;
+    }
+
+    // 状态机：只有真正从 CREATED/PAYING 跃迁到 PAID 才发放权益
+    const changed = await db.markPayOrderPaid(outTradeNo, { transactionId });
+    if (changed) {
+      const product = findPayProduct(order.productId);
+      const isPack = PAY_EXTRAS.some((p) => p.id === order.productId);
+      const current = await db.getEntitlement(order.uid);
+      const now = new Date();
+      let periodStart = now.toISOString();
+      let periodEnd = null;
+      if (isPack) {
+        // 加油包：沿用当前订阅周期，额度累加
+        periodStart = current?.periodStart || null;
+        periodEnd = current?.periodEnd || null;
+      } else {
+        // 订阅：从当前有效期的较晚者起续 30 天
+        const base =
+          current?.periodEnd && new Date(current.periodEnd) > now ? new Date(current.periodEnd) : now;
+        periodEnd = new Date(base.getTime() + PAY_PLAN_TTL_MS).toISOString();
+      }
+      if (product) {
+        await db.upsertEntitlement(order.uid, {
+          plan: product.id,
+          periodStart,
+          periodEnd,
+          quota: product.quota,
+          quotaMode: isPack ? 'add' : 'replace',
+        });
+      }
+      await db.markPayOrderFulfilled(outTradeNo);
+    }
+    sendJson(res, 200, { code: 'SUCCESS', message: '成功' });
+  } catch (e) {
+    console.error('[pay-notify] 回调处理失败：', e?.message || e);
+    sendJson(res, 500, { code: 'FAIL', message: 'SERVER_ERROR' });
+  }
+}
+
+/** GET /api/me/entitlement —— 当前用户会员等级 / 有效期 / 剩余额度 */
+async function handleGetEntitlement(req, res) {
+  const uid = await authUid(req);
+  if (!uid) {
+    sendJson(res, 401, { error: 'auth required', code: 'unauthorized' });
+    return;
+  }
+  const entitlement = await db.getEntitlement(uid);
+  sendJson(res, 200, {
+    ok: true,
+    entitlement: entitlement || {
+      uid,
+      plan: 'free',
+      periodStart: null,
+      periodEnd: null,
+      quota: PAY_PLANS[0].quota,
+      updatedAt: null,
+    },
+  });
+}
+
 /* ------------------------- 第三方 OAuth 登录（微信 / 苹果） ------------------------- */
 
 /** API 源（微信/苹果回跳的 redirect_uri 必须指向本 API 的可达地址） */
@@ -2334,6 +2620,28 @@ async function handleRequest(req, res) {
   }
   if (u.pathname === '/api/auth/wechat/mini' && req.method === 'POST') {
     await handleAuthWechatMini(req, res);
+    return;
+  }
+
+  /* ---- 微信支付（商品 / 下单 / 轮询 / 回调 / 权益） ---- */
+  if (u.pathname === '/api/pay/plans' && req.method === 'GET') {
+    await handlePayPlans(req, res);
+    return;
+  }
+  if (u.pathname === '/api/pay/orders' && req.method === 'POST') {
+    await handlePayCreateOrder(req, res);
+    return;
+  }
+  if (u.pathname === '/api/pay/notify' && req.method === 'POST') {
+    await handlePayNotify(req, res);
+    return;
+  }
+  if (u.pathname.startsWith('/api/pay/orders/') && req.method === 'GET') {
+    await handlePayGetOrder(req, res, u);
+    return;
+  }
+  if (u.pathname === '/api/me/entitlement' && req.method === 'GET') {
+    await handleGetEntitlement(req, res);
     return;
   }
 
