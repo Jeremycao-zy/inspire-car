@@ -71,12 +71,14 @@ export const PRECISION_TIERS = {
  * 关键约束：任何 reason 都不会自动降级到演示模型，是否改用演示模型由用户显式点击决定。
  */
 export class GenerateError extends Error {
-  constructor(message, { reason = 'fail', detail = '', jobId = '', resumeKey = '', resumeUrl = '', tokenId = '', images = null, handled = false } = {}) {
+  constructor(message, { reason = 'fail', detail = '', jobId = '', resumeKey = '', resumeUrl = '', tokenId = '', images = null, handled = false, errorCode = '' } = {}) {
     super(message);
     this.name = 'GenerateError';
     this.reason = reason;
     // handled=true：登录引导 / 额度升级提示已经弹过，调用方不要再显示自己的失败提示
     this.handled = handled;
+    // 后端错误码（AUTH_REQUIRED / QUOTA_EXCEEDED / QUOTA_CHECK_FAILED…），供调用方区分文案
+    this.errorCode = errorCode;
     this.detail = detail;
     this.jobId = jobId;
     this.resumeKey = resumeKey; // 续等所需的查询键：hyper3d=subscriptionKey / fal=statusUrl
@@ -177,11 +179,12 @@ export async function generateModel({
 
   if (!res.ok || !res.body) {
     const body = await readRejectBody(res);
-    // 401 AUTH_REQUIRED / QUOTA_EXCEEDED：由 quota.js 统一弹登录引导或升级提示
-    if (body && (await guardQuotaError(body))) {
+    // AUTH_REQUIRED / QUOTA_EXCEEDED / QUOTA_CHECK_FAILED / 5xx：由 quota.js 统一提示
+    if (body && (await guardQuotaError(body, { status: res.status }))) {
       throw new GenerateError(body.message || '额度不足', {
-        reason: body.error === 'AUTH_REQUIRED' ? 'auth' : 'quota',
+        reason: body.error === 'AUTH_REQUIRED' ? 'auth' : body.error === 'QUOTA_EXCEEDED' ? 'quota' : 'fail',
         handled: true,
+        errorCode: body.error || '',
         images,
       });
     }
@@ -197,8 +200,13 @@ export async function generateModel({
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
     const body = await res.json().catch(() => null);
-    if (body && (await guardQuotaError(body))) {
-      throw new GenerateError(body.message || '额度不足', { reason: 'quota', handled: true, images });
+    if (body && (await guardQuotaError(body, { status: res.status }))) {
+      throw new GenerateError(body.message || '额度不足', {
+        reason: body.error === 'QUOTA_EXCEEDED' ? 'quota' : body.error === 'AUTH_REQUIRED' ? 'auth' : 'fail',
+        handled: true,
+        errorCode: body.error || '',
+        images,
+      });
     }
     throw new GenerateError(body?.message || '生成接口返回异常', {
       reason: 'fail',
@@ -238,6 +246,7 @@ export async function generateModel({
         throw new GenerateError(payload.message || '额度不足', {
           reason: payload.error === 'AUTH_REQUIRED' ? 'auth' : 'quota',
           handled,
+          errorCode: payload.error,
           images,
         });
       }
@@ -366,7 +375,9 @@ export async function recognize(files) {
   });
   if (!r.ok) {
     const body = await readRejectBody(r);
-    if (body && (await guardQuotaError(body))) return { available: false, reason: 'handled' };
+    if (body && (await guardQuotaError(body, { status: r.status }))) {
+      return { available: false, reason: 'handled', code: body.error || '' };
+    }
     return {
       available: false,
       reason: 'error',
@@ -374,7 +385,9 @@ export async function recognize(files) {
     };
   }
   const data = await r.json().catch(() => null);
-  if (data && (await guardQuotaError(data))) return { available: false, reason: 'handled' };
+  if (data && (await guardQuotaError(data, { status: r.status }))) {
+    return { available: false, reason: 'handled', code: data.error || '' };
+  }
   return data || { available: false, reason: 'error', detail: '识别接口返回异常' };
 }
 
@@ -420,8 +433,12 @@ export async function bangModel({
 
   if (!res.ok || !res.body) {
     const body = await readRejectBody(res);
-    if (body && (await guardQuotaError(body))) {
-      throw new GenerateError(body.message || '额度不足', { reason: 'quota', handled: true });
+    if (body && (await guardQuotaError(body, { status: res.status }))) {
+      throw new GenerateError(body.message || '额度不足', {
+        reason: body.error === 'QUOTA_EXCEEDED' ? 'quota' : body.error === 'AUTH_REQUIRED' ? 'auth' : 'fail',
+        handled: true,
+        errorCode: body.error || '',
+      });
     }
     throw new GenerateError(`服务返回 ${res.status}`, {
       reason: 'fail',
@@ -433,8 +450,12 @@ export async function bangModel({
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
     const body = await res.json().catch(() => null);
-    if (body && (await guardQuotaError(body))) {
-      throw new GenerateError(body.message || '额度不足', { reason: 'quota', handled: true });
+    if (body && (await guardQuotaError(body, { status: res.status }))) {
+      throw new GenerateError(body.message || '额度不足', {
+        reason: body.error === 'QUOTA_EXCEEDED' ? 'quota' : body.error === 'AUTH_REQUIRED' ? 'auth' : 'fail',
+        handled: true,
+        errorCode: body.error || '',
+      });
     }
     throw new GenerateError(body?.message || '拆解接口返回异常', {
       reason: 'fail',
@@ -473,6 +494,7 @@ export async function bangModel({
         throw new GenerateError(payload.message || '额度不足', {
           reason: payload.error === 'AUTH_REQUIRED' ? 'auth' : 'quota',
           handled,
+          errorCode: payload.error,
         });
       }
 

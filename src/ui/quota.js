@@ -242,14 +242,17 @@ export function showPlanLimitReached({ limit, used, plan, message } = {}) {
 /* ------------------------- 错误识别 ------------------------- */
 
 /**
- * 识别后端的额度 / 登录类拒绝，命中则就地提示。
- * 既能接 fetch Response，也能接已经解析好的 body 对象。
+ * 识别后端的额度 / 登录 / 额度服务故障，命中则就地提示。
+ * 既能接 fetch Response，也能接已经解析好的 body 对象（此时用 options.status 传 HTTP 码）。
  * @param {Response|object} resp
+ * @param {{status?:number}=} options
  * @returns {Promise<boolean>} true = 已处理，调用方应中止后续流程且不再弹自己的错误提示
  */
-export async function guardQuotaError(resp) {
+export async function guardQuotaError(resp, { status } = {}) {
   let body = resp;
+  let httpStatus = Number(status) || 0;
   if (resp && typeof resp.status === 'number' && typeof resp.clone === 'function') {
+    httpStatus = resp.status;
     body = await resp
       .clone()
       .json()
@@ -271,7 +274,6 @@ export async function guardQuotaError(resp) {
   }
   // 额度校验自身故障（DB 抖动等）：暂时性问题，既不是额度不足也不是用户操作有误，
   // 所以不能引导去升级方案，也不要把 "服务返回 500" 这类技术文案丢给用户。
-  const httpStatus = resp && typeof resp.status === 'number' ? resp.status : 0;
   if (code === 'QUOTA_CHECK_FAILED' || httpStatus >= 500) {
     toast('额度服务暂时不可用，请稍后重试');
     return true;

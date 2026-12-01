@@ -1960,9 +1960,15 @@ async function runGenerate({ kind, files, images, resumeJobId, resumeKey, resume
     u.setRecog('识别车型中…');
     u.setStatus('识别车型中…');
     const rec = await recognize(files).catch(() => null);
-    // 识别额度用尽 / 未登录：quota.js 已弹提示，中止本次生成（恢复渲染循环，避免一直暂停）
+    // 识别额度用尽 / 未登录 / 识别服务故障：quota.js 已弹提示，
+    // 中止本次生成（恢复渲染循环，避免一直暂停）
     if (rec?.reason === 'handled') {
-      u.setStatus('本月车型识别次数已用完，未开始生成（未消耗额度）', 'warn');
+      const recogStatus = {
+        QUOTA_EXCEEDED: '本月车型识别次数已用完，未开始生成（未消耗额度）',
+        AUTH_REQUIRED: '请先登录后再使用生成功能',
+        QUOTA_CHECK_FAILED: '额度服务暂时不可用，请稍后重试（未消耗额度）',
+      };
+      u.setStatus(recogStatus[rec?.code] || '车型识别服务暂时不可用，请稍后重试', 'warn');
       refreshQuota();
       const studioVisible = !document.getElementById('garage')?.classList.contains('hidden');
       if (studioVisible) viewer.resume();
@@ -2203,10 +2209,16 @@ function handleGenerateError(kind, e) {
   const reason = e instanceof GenerateError ? e.reason : 'fail';
   const images = e instanceof GenerateError ? e.images : null;
 
-  // 会员额度 / 登录门禁：提示层已由 quota.js 弹出，这里只把上传区状态收尾，
-  // 不再叠一层自己的错误文案与恢复按钮（否则同一件事弹两遍）。
+  // 会员额度 / 登录门禁 / 额度服务故障：提示已由 quota.js 弹出，这里只把上传区状态收尾，
+  // 不再叠一层自己的错误文案与恢复按钮（否则同一件事弹两遍）。文案按错误码区分，
+  // 别把「额度服务抖动」说成「额度不足」。
   if (e?.handled) {
-    u.setStatus('本月额度不足，未开始生成（未消耗额度）', 'warn');
+    const statusByCode = {
+      QUOTA_EXCEEDED: '本月额度不足，未开始生成（未消耗额度）',
+      AUTH_REQUIRED: '请先登录后再使用生成功能',
+      QUOTA_CHECK_FAILED: '额度服务暂时不可用，请稍后重试（未消耗额度）',
+    };
+    u.setStatus(statusByCode[e?.errorCode] || '生成服务暂时不可用，请稍后重试（未消耗额度）', 'warn');
     u.setActions([]);
     refreshQuota();
     return;
