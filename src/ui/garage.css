@@ -237,13 +237,6 @@
   line-height: 1.6;
 }
 
-.garage-hero__actions {
-  display: flex;
-  gap: var(--sp-4);
-  margin-top: var(--sp-2);
-  flex-wrap: wrap;
-}
-
 .garage-hero__preview {
   position: relative;
   height: 380px;
@@ -1390,12 +1383,6 @@
   line-height: 1.6;
   color: var(--text-dim);
 }
-.garage-hero__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  margin-top: var(--sp-3);
-}
 /* 主按钮：单色实底，无光晕、无位移；次按钮退化为文字链 */
 .gb-btn.primary {
   height: 42px;
@@ -1749,12 +1736,13 @@
 }
 
 /* 大画幅预览：宽度不再受 1180px 两列布局限制，高度随视口伸缩；
-   fitCamera() 会按这个新尺寸自动重新取景，车模随之放大且完整可见。 */
+   fitCamera() 会按这个新尺寸自动重新取景，车模随之放大且完整可见。
+   高度预留了滑轨 + 图标条 + 独立 CTA 行的空间，保证一屏放得下不裁切。 */
 .garage-hero__preview {
   box-sizing: border-box;
   position: relative;
   width: min(1180px, 100%);
-  height: clamp(320px, calc(100svh - 210px), 760px);
+  height: clamp(320px, calc(100svh - 330px), 720px);
   max-height: none;
   margin: 0 auto;
   border: 0;
@@ -1779,10 +1767,10 @@
   flex-direction: row;
   align-items: flex-end;
   justify-content: center;
-  gap: clamp(14px, 3.5vw, 52px);
+  gap: clamp(18px, 4vw, 64px);
   width: 100%;
   max-width: 1180px;
-  min-height: 56px;
+  min-height: 72px;
   margin: 0 auto;
   padding: 0;
   background: transparent;
@@ -1791,23 +1779,23 @@
 }
 .garage-hero > .garage-nav > .garage-nav__item {
   flex: 0 0 auto;
-  min-width: 56px;
-  padding: 6px 8px;
+  min-width: 72px;
+  padding: 8px 10px;
   color: var(--text-dim);
 }
 .garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon {
-  width: 22px;
-  height: 22px;
+  width: 32px;
+  height: 32px;
 }
 .garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon svg {
-  width: 22px;
-  height: 22px;
+  width: 32px;
+  height: 32px;
 }
 .garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon--carline {
-  width: 34px;
-  height: 22px;
-  -webkit-mask-size: 34px auto;
-  mask-size: 34px auto;
+  width: 50px;
+  height: 32px;
+  -webkit-mask-size: 50px auto;
+  mask-size: 50px auto;
 }
 .garage-hero > .garage-nav > .garage-nav__item::after {
   bottom: 0;
@@ -1821,11 +1809,11 @@
   background: var(--text);
 }
 
-/* 新建方案：图标条里唯一的实心按钮，保留 .garage-hero__actions 容器名以兼容 E2E */
+/* 新建方案：独立一行、居中于图标条之下，保留 .garage-hero__actions 容器名以兼容 E2E */
 .garage-hero__actions {
-  display: inline-flex;
-  align-items: center;
-  margin: 0;
+  display: flex;
+  justify-content: center;
+  margin: var(--sp-3) auto 0;
   padding: 0;
 }
 .garage-nav__cta {
@@ -1834,8 +1822,8 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 40px;
-  padding: 0 18px;
+  height: 44px;
+  padding: 0 26px;
   border: 0;
   border-radius: var(--r-full);
   background: var(--accent);
@@ -1887,22 +1875,23 @@
     border-radius: 14px;
   }
   .garage-hero > .garage-nav {
-    gap: 4px;
-    min-height: 48px;
+    gap: 8px;
+    min-height: 56px;
   }
   .garage-hero > .garage-nav > .garage-nav__item {
-    min-width: 46px;
-    padding: 4px 2px;
+    min-width: 56px;
+    padding: 6px 4px;
   }
   .garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon,
   .garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon svg {
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
   }
   .garage-hero > .garage-nav > .garage-nav__item .garage-nav__icon--carline {
-    width: 26px;
-    -webkit-mask-size: 26px auto;
-    mask-size: 26px auto;
+    width: 36px;
+    height: 24px;
+    -webkit-mask-size: 36px auto;
+    mask-size: 36px auto;
   }
   .garage-hero__actions {
     padding: 0 2px;
@@ -1921,8 +1910,8 @@
 
 /* =====================================================================
    车轮分离滑轨（2026-11-27）
-   位置：车模画幅下方、图标条上方。发丝边框 + token 圆角，无光晕无位移；
-   深浅两套主题只靠 token 区分，浅色专属覆盖见 theme.css 末尾。
+   位置：车模画幅下方、图标条上方。只留滑轨本体（无边框无底色），
+   加大触控面积；深浅两套主题只靠 token 区分，浅色专属覆盖见 theme.css 末尾。
    ===================================================================== */
 .garage-wheel-split {
   position: relative;
@@ -1930,25 +1919,17 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
-  width: min(520px, 100%);
+  width: min(680px, 88vw);
   margin: var(--sp-2) auto 0;
-  padding: 5px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0;
   background: transparent;
-  color: var(--text-dim);
-  font-size: var(--fs-xs);
-  letter-spacing: 0.06em;
 }
-.garage-wheel-split__label {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-.garage-wheel-split__range {
+input[type='range'].garage-wheel-split__range {
   flex: 1 1 auto;
   min-width: 60px;
-  height: 18px;
+  height: 28px;
   margin: 0;
   padding: 0;
   appearance: none;
@@ -1956,52 +1937,40 @@
   background: transparent;
   cursor: pointer;
 }
-.garage-wheel-split__range:focus-visible {
+input[type='range'].garage-wheel-split__range:focus-visible {
   outline: 1px solid var(--text-dim);
   outline-offset: 2px;
 }
-.garage-wheel-split__range::-webkit-slider-runnable-track {
-  height: 2px;
+input[type='range'].garage-wheel-split__range::-webkit-slider-runnable-track {
+  height: 5px;
   border-radius: var(--r-full);
   background: var(--line-2);
 }
-.garage-wheel-split__range::-webkit-slider-thumb {
+input[type='range'].garage-wheel-split__range::-webkit-slider-thumb {
   appearance: none;
   -webkit-appearance: none;
-  width: 12px;
-  height: 12px;
-  margin-top: -5px;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
   border: 0;
   border-radius: var(--r-full);
   background: var(--text);
 }
-.garage-wheel-split__range::-moz-range-track {
-  height: 2px;
+input[type='range'].garage-wheel-split__range::-moz-range-track {
+  height: 5px;
   border-radius: var(--r-full);
   background: var(--line-2);
 }
-.garage-wheel-split__range::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+input[type='range'].garage-wheel-split__range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
   border: 0;
   border-radius: var(--r-full);
   background: var(--text);
 }
-.garage-wheel-split__range:disabled {
+input[type='range'].garage-wheel-split__range:disabled {
   cursor: not-allowed;
   opacity: 0.4;
-}
-.garage-wheel-split__value {
-  flex: 0 0 38px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0;
-  color: var(--text);
-}
-.garage-wheel-split--unavailable .garage-wheel-split__label::after {
-  content: '（不可用）';
-  margin-left: 4px;
-  color: var(--text-faint);
 }
 
 /* 非车库分页：车模与它的滑轨一起收起，图标条照常保留 */
@@ -2012,11 +1981,6 @@
 @media (max-width: 520px) {
   .garage-wheel-split {
     width: calc(100% - 8px);
-    gap: var(--sp-2);
-    padding: 4px 10px;
-    font-size: var(--fs-xs);
-  }
-  .garage-wheel-split__value {
-    flex-basis: 34px;
+    padding: 6px 0;
   }
 }

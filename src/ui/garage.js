@@ -463,7 +463,6 @@ function startPreview(container, splitMount) {
   let splitReady = false;
   let splitDragging = false;
   let splitRange = null;
-  let splitValue = null;
   let onSplitUp = null;
 
   if (splitMount) {
@@ -477,14 +476,12 @@ function startPreview(container, splitMount) {
       'aria-label': '车轮分离',
       title: '车轮分离',
     });
-    splitValue = el('span', { class: 'garage-wheel-split__value' }, '0%');
-    splitMount.appendChild(el('span', { class: 'garage-wheel-split__label' }, '车轮分离'));
+    // 用户要求：滑轨只留本体，不显示「车轮分离」label 与「0%」数值
+    // （无障碍名由 input 的 aria-label / title 承担）。
     splitMount.appendChild(splitRange);
-    splitMount.appendChild(splitValue);
 
     const onSplitInput = () => {
       const pct = Math.max(0, Math.min(100, Number(splitRange.value) || 0));
-      if (splitValue) splitValue.textContent = `${pct}%`;
       setWheelSplit(pct / 100);
       if (!splitDragging) auto = false; // 键盘调节时同样暂停自转，change 时恢复
     };
@@ -1032,26 +1029,25 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
     nav.appendChild(btn);
   }
 
-  /* 新建方案入口：首页按钮撤掉后仍需一条进工作台的路，作为图标条里唯一的实心动作。
-   * 复用 .garage-hero__actions 容器名，保留既有 E2E 的 `.garage-hero__actions button` 选择器。 */
-  nav.appendChild(
+  /* 新建方案入口：独立成行、居中于图标条之下，不再与四个图标挤在同一行。
+   * 保留 .garage-hero__actions 容器名，兼容 E2E 的 `.garage-hero__actions button` 选择器。 */
+  const navCta = el(
+    'div',
+    { class: 'garage-hero__actions' },
     el(
-      'div',
-      { class: 'garage-hero__actions' },
-      el(
-        'button',
-        {
-          class: 'garage-nav__cta',
-          type: 'button',
-          title: '新建改装方案',
-          onClick: () => onEnter?.(null),
-        },
-        el('span', { class: 'gb-btn__icon', html: ICON_PLUS }),
-        '新建方案'
-      )
+      'button',
+      {
+        class: 'garage-nav__cta',
+        type: 'button',
+        title: '新建改装方案',
+        onClick: () => onEnter?.(null),
+      },
+      el('span', { class: 'gb-btn__icon', html: ICON_PLUS }),
+      '新建方案'
     )
   );
   hero.appendChild(nav);
+  hero.appendChild(navCta);
 
   /* 4 个页面容器：车库壳只承载隐藏的方案网格（hero 是 root 直接子节点），
    * 其余三页的正文惰性挂载 */
