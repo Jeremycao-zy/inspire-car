@@ -129,6 +129,14 @@
 .legal-body li {
   margin-bottom: 6px;
 }
+/* 紧跟有序列表出现的无序列表，是它的子项（如「2. 以下功能免费：」下面的
+ * 「- 车型识别；」）。渲染器不做嵌套，靠这条相邻选择器补出层级缩进，
+ * 否则父项与子项缩进相同，读起来分不清从属关系。 */
+.legal-body ol + ul,
+.legal-body ul + ul {
+  padding-left: 44px;
+  margin-top: -4px;
+}
 
 .legal-body blockquote {
   margin: 0 0 16px;

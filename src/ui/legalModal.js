@@ -109,14 +109,25 @@ export function renderMarkdown(md) {
     }
     closeQuote();
 
-    // 列表
-    const ul = line.match(/^[-*]\s+(.*)$/);
-    const ol = line.match(/^\d+\.\s+(.*)$/);
+    // 列表。注意必须允许前导空格：协议里的子项是缩进 2–3 个空格写的
+    // （如「   - 车型识别；」），旧正则要求行首即 - 或数字，会把这类子项
+    // 误判成普通段落——连减号都原样显示出来，且父项/子项缩进一样分不清层级。
+    const ul = line.match(/^\s*[-*]\s+(.*)$/);
+    const ol = line.match(/^\s*\d+\.\s+(.*)$/);
     if (ul || ol) {
       const want = ul ? 'ul' : 'ol';
       if (listType !== want) {
         closeList();
-        out.push(`<${want}>`);
+        if (want === 'ol') {
+          // 用原文里的序号作为 start：有序列表被嵌套的无序列表打断后，
+          // 若直接开新 <ol> 浏览器会从 1 重新计数（实测协议 5.1 的第 3 项
+          // 会显示成 "1."）。以原文序号作 start 可保持连续。
+          const m = line.match(/^\s*(\d+)\.\s+/);
+          const start = m ? parseInt(m[1], 10) : 1;
+          out.push(start > 1 ? `<ol start="${start}">` : '<ol>');
+        } else {
+          out.push('<ul>');
+        }
         listType = want;
       }
       out.push(`<li>${inline((ul || ol)[1])}</li>`);
