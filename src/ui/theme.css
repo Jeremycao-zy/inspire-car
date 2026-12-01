@@ -726,3 +726,212 @@
 :root[data-theme='light'] .garage-card__pack::after {
   background: rgba(20, 24, 40, 0.18);
 }
+
+/* =====================================================================
+ * v9：订阅/支付弹窗（.pricing-*）浅色银色覆盖（2026-12-02）
+ *
+ * 背景：subscribe.css 从建立之初就是「复古电子 / 霓虹赛博」深色一套
+ * （容器 rgba(18,18,20,.92)、卡片 rgba(10,10,20,.55)、大量 rgba(0,0,0,.4)），
+ * 从来没有 [data-theme=light] 覆盖。于是日间银色页面里会弹出一整块黑弹窗，
+ * 和用户「日间模式整体改成银色」的诉求直接冲突。
+ *
+ * 本段是**纯新增**：只加 :root[data-theme='light'] 前缀规则，绝不改 subscribe.css、
+ * 不碰任何 JS。特异性 (0,2,x) 足以压过 subscribe.css 的 (0,1,0)；
+ * 对 .pricing-card.recommended / .pricing-card__btn.primary 这类 (0,2,0) 的
+ * 复合选择器，本文件用 (0,3,0) 显式压过，不依赖文件导入顺序。
+ *
+ * ⚠️ 二维码容器 .pricing-pay__qr-box 的底色**必须保持纯白 #fff**：
+ *    浅灰底会降低微信扫码的识别率，这一条不能为了配色统一而改。
+ * ===================================================================== */
+
+/* ---- 遮罩：深黑 → 银灰半透 + 轻微模糊（不要沿用深色黑遮罩）---- */
+:root[data-theme='light'] .pricing-overlay {
+  background: rgba(232, 233, 237, 0.72);
+  backdrop-filter: blur(6px) saturate(1.05);
+  -webkit-backdrop-filter: blur(6px) saturate(1.05);
+}
+
+/* ---- 容器：银白渐变 + 顶部内高光 + 冷调层次影 ---- */
+:root[data-theme='light'] .pricing-modal {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97) 0%, rgba(238, 240, 244, 0.95) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 0 0 1px rgba(214, 216, 223, 0.9),
+    0 32px 80px rgba(20, 24, 40, 0.18),
+    0 9px 36px rgba(20, 24, 40, 0.1);
+}
+
+/* ---- 顶部标题区（sticky 玻璃银）---- */
+:root[data-theme='light'] .pricing-head {
+  background: linear-gradient(180deg, rgba(250, 251, 252, 0.95) 0%, rgba(233, 235, 240, 0.92) 100%);
+  border-bottom-color: var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+:root[data-theme='light'] .pricing-head__title {
+  color: var(--text);
+}
+:root[data-theme='light'] .pricing-head__sub {
+  color: var(--text-dim);
+}
+:root[data-theme='light'] .pricing-head__close {
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.8);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+:root[data-theme='light'] .pricing-head__close:hover {
+  color: var(--text);
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px var(--line-2), 0 4px 14px rgba(20, 24, 40, 0.1);
+}
+
+/* ---- 三档方案卡：银白面，与 .plan-card 同一套质感语言 ---- */
+:root[data-theme='light'] .pricing-card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(240, 242, 246, 0.94) 100%);
+  border-color: var(--line-2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 1px 2px rgba(22, 26, 38, 0.05);
+}
+:root[data-theme='light'] .pricing-card:hover {
+  border-color: var(--line-2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 16px 38px rgba(20, 24, 40, 0.14);
+}
+/* 推荐档：比其它卡再亮一档 + 稍深的银灰描边（原为近黑描边 + 黑渐变） */
+:root[data-theme='light'] .pricing-card.recommended {
+  background: linear-gradient(180deg, #ffffff 0%, #e9ebf0 100%);
+  border-color: #b9bdc9;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 12px 32px rgba(20, 24, 40, 0.12);
+}
+/* 推荐角标：近黑胶囊 + 金属收边（不留亮金/霓虹） */
+:root[data-theme='light'] .pricing-card__badge {
+  color: #ffffff;
+  background: var(--accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 4px 14px rgba(20, 24, 40, 0.18);
+}
+:root[data-theme='light'] .pricing-card__name,
+:root[data-theme='light'] .pricing-card__price .num {
+  color: var(--text);
+}
+:root[data-theme='light'] .pricing-card__desc {
+  color: var(--text-dim);
+}
+/* 功能清单的对勾是硬编码霓虹青 SVG（#00f0ff），浅底上会发白发飘 → 换成近黑 */
+:root[data-theme='light'] .pricing-card__features li::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1b20' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
+}
+:root[data-theme='light'] .pricing-card__features li.disabled::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8e98' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='18' y1='6' x2='6' y2='18'/%3E%3Cline x1='6' y1='6' x2='18' y2='18'/%3E%3C/svg%3E");
+}
+
+/* ---- 按钮：购买/确认是阳极氧化黑（深底白字 + 1px 金属收边）；
+        次级是银白幽灵按钮（原为 rgba(0,0,0,.4) 黑块）---- */
+:root[data-theme='light'] .pricing-card__btn.primary,
+:root[data-theme='light'] .pricing-pay__btn.primary {
+  color: #ffffff;
+  background: var(--accent);
+  border: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 5px 22px rgba(20, 24, 40, 0.18);
+}
+:root[data-theme='light'] .pricing-card__btn.primary:hover,
+:root[data-theme='light'] .pricing-pay__btn.primary:hover {
+  background: var(--accent-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 8px 32px rgba(20, 24, 40, 0.22);
+}
+:root[data-theme='light'] .pricing-card__btn.ghost,
+:root[data-theme='light'] .pricing-pay__btn.ghost {
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--line-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+:root[data-theme='light'] .pricing-card__btn.ghost:hover,
+:root[data-theme='light'] .pricing-pay__btn.ghost:hover {
+  color: var(--text);
+  background: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 4px 18px rgba(20, 24, 40, 0.1);
+}
+
+/* ---- 脚注 / 价格异常提示 / 加油包 ---- */
+:root[data-theme='light'] .pricing-foot {
+  color: var(--text-faint);
+}
+:root[data-theme='light'] .pricing-foot strong {
+  color: var(--text-dim);
+}
+:root[data-theme='light'] .pricing-notice {
+  color: #8a6209;
+  background: rgba(138, 98, 9, 0.08);
+  border-color: rgba(138, 98, 9, 0.26);
+}
+:root[data-theme='light'] .pricing-extras__title {
+  color: var(--text-dim);
+}
+:root[data-theme='light'] .pricing-extra-btn {
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.72);
+  border-color: var(--line-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+:root[data-theme='light'] .pricing-extra-btn:hover {
+  color: var(--text);
+  border-color: var(--line-2);
+  background: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 4px 16px rgba(20, 24, 40, 0.1);
+}
+
+/* ---- 支付状态面板（loading / 二维码 / 成功 / 失败 / 未开通）---- */
+:root[data-theme='light'] .pricing-pay__back {
+  color: var(--text-dim);
+}
+:root[data-theme='light'] .pricing-pay__back:hover {
+  color: var(--text);
+}
+:root[data-theme='light'] .pricing-pay__title,
+:root[data-theme='light'] .pricing-pay__lead,
+:root[data-theme='light'] .pricing-pay__result-title {
+  color: var(--text);
+}
+:root[data-theme='light'] .pricing-pay__sub,
+:root[data-theme='light'] .pricing-pay__msg,
+:root[data-theme='light'] .pricing-pay__meta {
+  color: var(--text-dim);
+}
+:root[data-theme='light'] .pricing-pay__hint {
+  color: var(--text-faint);
+}
+:root[data-theme='light'] .pricing-pay__spinner {
+  color: var(--text-dim);
+}
+/* ⚠️ 二维码容器：底色钉死纯白（不随银色体系变浅灰），只把投影改冷调 */
+:root[data-theme='light'] .pricing-pay__qr-box {
+  background: #ffffff;
+  border: 1px solid var(--line-2);
+  box-shadow: 0 10px 30px rgba(20, 24, 40, 0.14);
+}
+/* 状态图标：霓虹绿/红 → 浅底可读的深色版本 */
+:root[data-theme='light'] .pricing-pay__icon--success {
+  color: #2e7d54;
+  background: rgba(46, 125, 84, 0.1);
+}
+:root[data-theme='light'] .pricing-pay__icon--error {
+  color: #ad453a;
+  background: rgba(173, 69, 58, 0.1);
+}
+:root[data-theme='light'] .pricing-pay__icon--info {
+  color: var(--text-dim);
+  background: rgba(26, 27, 32, 0.06);
+}

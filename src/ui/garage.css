@@ -1759,10 +1759,17 @@
 }
 
 /* 车模背后的超大字标：安静、低对比、纯装饰。
-   关键三点——① z-index:0 必须低于 canvas 的 1，这样它在车模"背后"；
+   关键四点——
+   ① z-index:0 必须低于 canvas 的 1，这样它在车模"背后"；
    ② pointer-events:none 必须，否则会挡住车模的拖拽/滚轮旋转；
-   ③ letter-spacing 极大（0.28em）是这个设计的灵魂，字距撑开才有"画幅标尺"的味道。
-   preview 有 overflow:hidden，字被画幅边缘裁切是预期效果，不为了显示完整而缩字号。 */
+   ③ 整串「INSPIRE CAR」必须完整可见：11 个字 × 字距会撑得极宽，
+      实测（Chrome/Inter）宽度系数 K ≈ 8.54 ×font-size（含 0.2em 字距 + 0.2em 缩进），
+      而画幅宽度 = min(1180px, 100vw - 48px)。所以字号取 clamp(24px, 9.4vw, 114px)，
+      实测各档视口下 scrollWidth / 画幅宽 ≈ 0.84~0.86（≤0.90 已达标），
+      左右各留 7% 以上安全边距，同时 114px 的字高依然"压得住画面"。
+      改字号/字距前请重跑 ui-wheel-split-shots/_measure-backmark.mjs 复核。
+   ④ letter-spacing 的"极宽"是这个设计的灵魂，text-indent 等量补偿末字后多出的字距，
+      否则整块字会右偏半个字距（不是视觉居中）。 */
 .garage-hero__backmark {
   position: absolute;
   left: 50%;
@@ -1772,11 +1779,11 @@
   margin: 0;
   padding: 0;
   font-family: var(--font-sans);
-  font-size: clamp(64px, 15vw, 220px);
+  font-size: clamp(24px, 9.4vw, 114px);
   font-weight: 200;
   line-height: 1;
-  letter-spacing: 0.28em;
-  text-indent: 0.28em; /* 补偿末字后多出的字距，让整块字视觉居中 */
+  letter-spacing: 0.2em;
+  text-indent: 0.2em; /* 补偿末字后多出的字距，让整块字视觉居中 */
   white-space: nowrap;
   color: rgba(255, 255, 255, 0.055);
   pointer-events: none;
@@ -2009,9 +2016,10 @@ input[type='range'].garage-wheel-split__range:disabled {
     width: calc(100% - 8px);
     padding: 6px 0;
   }
-  /* 窄屏：大字号在视口里会溢出成灾难，压一档；字距略收但保持"极宽"的观感 */
+  /* 窄屏：字距略收到 0.22em（小字下更透气），字号系数同步下调到 8.4vw，
+     实测 320/360/390/520 下 scrollWidth / 画幅宽 ≈ 0.85~0.87，仍完整可见不溢出 */
   .garage-hero__backmark {
-    font-size: clamp(42px, 17vw, 88px);
+    font-size: clamp(20px, 8.4vw, 48px);
     letter-spacing: 0.22em;
     text-indent: 0.22em;
     bottom: 5%;
