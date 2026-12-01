@@ -205,14 +205,18 @@ function showLimitCard({ eyebrow = '额度提醒', title, desc }) {
 
 /**
  * 生成额度用尽。
+ *
+ * 正文固定用前端文案：后端 message 往往是「本月该功能次数已用完，升级方案可继续使用」，
+ * 直接上屏会和标题（本月 X 次数已用完）重复。后端原文只记日志，不做展示。
  * @param {{kind?:string, message?:string}} o
  */
 export function showQuotaExceeded({ kind = 'car', message } = {}) {
   const label = KIND_LABEL[kind] || '生成';
+  if (message) console.info('[quota] 额度用尽：', label, message);
   showLimitCard({
     eyebrow: '额度提醒',
     title: `本月${label}次数已用完`,
-    desc: message || '订阅专业方案可获得更多生成次数，也可以购买加油包单独补充。',
+    desc: '升级订阅可获得更多次数，也可以购买加油包单独补充。',
   });
 }
 
@@ -261,6 +265,8 @@ export async function guardQuotaError(resp) {
   }
   if (code === 'QUOTA_EXCEEDED') {
     showQuotaExceeded({ kind: body.kind, message: body.message });
+    // 后端说用尽，本地缓存可能还显示有余额（例如刚好用掉最后一次）：重拉一次对齐
+    refreshQuota();
     return true;
   }
   return false;

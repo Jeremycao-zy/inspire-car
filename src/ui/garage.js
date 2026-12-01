@@ -162,10 +162,15 @@ function mergePlans(local, remote) {
 /**
  * 登录态下把单个方案推送到服务端（best-effort，失败不阻塞本地）。
  *
- * 例外：新建方案超过套餐上限（PLAN_LIMIT_REACHED）必须让用户看见——否则用户以为
- * 已同步云端，换设备后方案凭空消失。其余错误（离线 / 网络抖动）仍静默，避免刷屏。
+ * 新建方案超过套餐上限（PLAN_LIMIT_REACHED）时的反馈分两种：
+ *   · 用户主动保存 / 新建（默认）→ 弹提示层。否则用户以为已同步云端，换设备后方案凭空消失。
+ *   · 启动时回传历史方案（silent）→ 只记日志。刚进首页就被拦太唐突，用户还没做任何操作。
+ * 其余错误（离线 / 网络抖动）一律静默，避免刷屏。
+ *
+ * @param {object} plan
+ * @param {{silent?:boolean}=} o
  */
-async function pushPlanToServer(plan) {
+async function pushPlanToServer(plan, { silent = false } = {}) {
   const u = currentUser();
   if (!u?.id || !plan?.id) return;
   try {
@@ -177,6 +182,15 @@ async function pushPlanToServer(plan) {
     if (!res.ok) return;
     const data = await res.json().catch(() => null);
     if (data?.error === 'PLAN_LIMIT_REACHED') {
+      if (silent) {
+        console.warn(
+          '[plans] 启动同步被方案上限拒绝（已静默）：',
+          `limit=${data.limit}`,
+          `used=${data.used}`,
+          `plan=${data.plan}`
+        );
+        return;
+      }
       showPlanLimitReached({
         limit: data.limit,
         used: data.used,
@@ -1288,7 +1302,8 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
       const remoteIds = new Set(remote.map((p) => p?.id));
       // 回传本地独有方案（best-effort，失败忽略）
       for (const p of local) {
-        if (p?.id && !remoteIds.has(p.id)) pushPlanToServer(p);
+        // 启动同步静默：方案超限只记日志，不打断用户刚进首页的浏览
+        if (p?.id && !remoteIds.has(p.id)) pushPlanToServer(p, { silent: true });
       }
       const merged = mergePlans(local, remote).filter((p) => !String(p?.id || '').startsWith('demo-'));
       writePlans(merged);
