@@ -12,73 +12,93 @@ import { isLoggedIn } from '../auth.js';
 import { showAuthOverlay } from './auth.js';
 import { createPayPanel } from './pay-ui.js';
 
+/**
+ * 权益列表由额度动态生成 —— 套餐改额度时前端零改动，也不会出现「文案写 8 次、实际只给 4 次」。
+ *
+ * 只列真实生效的额度项。水印（src/ui/brand.js 的全局品牌水印，不区分套餐）、
+ * 4K 导出（目前只是生成参数 Basic 2K / High 4K，不是套餐权益）、商用授权（尚未实现）
+ * 都不能写成已有功能，否则属于虚假宣传。要做成卖点必须先有实现。
+ */
+function featuresFor(quota) {
+  const q = quota && typeof quota === 'object' ? quota : {};
+  const monthly = (v) => {
+    if (v === -1) return '不限次';
+    if (!v) return '—';
+    return `${v} 次/月`;
+  };
+  return [
+    `整车 AI 3D 生成：${monthly(q.car)}`,
+    `轮毂 AI 3D 生成：${monthly(q.wheel)}`,
+    `车型识别：${monthly(q.recognize)}`,
+    '本地调参（轮毂 / 车漆 / 姿态）：不限次',
+    `保存方案：${q.plans === -1 ? '无限' : q.plans ? `最多 ${q.plans} 个` : '—'}`,
+    // 部件拆解走本地几何拆分，不占 AI 额度，所以不写成灰掉的"不可用"
+    q.bang > 0 ? `AI 部件拆解：${monthly(q.bang)}` : '部件拆解：本地几何拆分（不占额度）',
+  ];
+}
+
+/**
+ * 前端降级额度：仅在 GET /api/pay/plans 失败时用于渲染。
+ * 真实值以服务端为准 —— 改额度请改 server/db.mjs 的 FREE_PLAN_QUOTA 与
+ * server/index.mjs 的 PAY_PLANS / PAY_EXTRAS。
+ */
+const FALLBACK_QUOTA = {
+  free: { car: 2, wheel: 0, recognize: -1, bang: 0, plans: 1 },
+  hobby: { car: 4, wheel: 2, recognize: -1, bang: 0, plans: 20 },
+  pro: { car: 8, wheel: 4, recognize: -1, bang: 0, plans: -1 },
+};
+
 const PLANS = [
   {
     id: 'free',
     name: '免费体验',
-    desc: '先试用核心流程，零成本体验 3D 改装预览。',
+    desc: '先跑通完整链路，确认效果再决定是否订阅。',
     price: 0,
     unit: '¥',
     cycle: '/ 月',
     recommended: false,
     btn: '当前可用',
     variant: 'ghost',
-    features: [
-      '整车 3D 生成：1 次/月',
-      '轮毂 3D 生成：1 次/月',
-      '车型识别：1 次/月',
-      'BANG 车身拆解：—',
-      '保存方案：最多 1 个',
-    ],
+    quota: FALLBACK_QUOTA.free,
+    features: featuresFor(FALLBACK_QUOTA.free),
   },
   {
     id: 'hobby',
     name: '改装爱好者',
-    desc: '适合个人玩家，每月足够完成 1–2 套完整改装方案。',
+    desc: '适合个人玩家，每月完成 1–2 套完整改装方案。',
     price: 29,
     unit: '¥',
     cycle: '/ 月',
     recommended: true,
     btn: '选择此方案',
     variant: 'primary',
-    features: [
-      '整车 3D 生成：4 次/月',
-      '轮毂 3D 生成：8 次/月',
-      '车型识别：无限次',
-      'BANG 车身拆解：1 次/月',
-      '保存方案：最多 10 个',
-    ],
+    quota: FALLBACK_QUOTA.hobby,
+    features: featuresFor(FALLBACK_QUOTA.hobby),
   },
   {
     id: 'pro',
     name: '改装工作室',
-    desc: '适合改装店、内容创作者或多车并行项目。',
+    desc: '适合改装店与内容创作者，多车并行、方案不限量。',
     price: 79,
     unit: '¥',
     cycle: '/ 月',
     recommended: false,
     btn: '选择此方案',
     variant: 'primary',
-    features: [
-      '整车 3D 生成：12 次/月',
-      '轮毂 3D 生成：25 次/月',
-      '车型识别：无限次',
-      'BANG 车身拆解：4 次/月',
-      '保存方案：无限',
-    ],
+    quota: FALLBACK_QUOTA.pro,
+    features: featuresFor(FALLBACK_QUOTA.pro),
   },
 ];
 
 const FALLBACK_EXTRAS = [
-  { id: 'pack3', name: '加油包 3次', priceFen: 900 },
-  { id: 'pack8', name: '加油包 8次', priceFen: 1900 },
-  { id: 'pack20', name: '加油包 20次', priceFen: 3900 },
+  { id: 'pack3', name: '加油包 3次', priceFen: 2900 },
+  { id: 'pack10', name: '加油包 10次', priceFen: 7900 },
 ];
 
 const EXTRAS = [
-  '额度用完后可购买加油包，随时补充生成次数。',
-  '未订阅时默认走 DEMO 模式，不消耗真实额度。',
-  '价格按当前 Hyper3D/Rodin、混元 3D、通义千问 vision 及 Railway 托管成本测算，后续随调用量可能微调。',
+  '整车 / 轮毂 AI 生成每次都有真实成本，额度用完后可购买加油包，通用抵扣任意生成功能。',
+  '车型识别、本地调参（轮毂 / 车漆 / 姿态 / 视角）不限次数，不消耗额度。',
+  '部件拆解走本地几何拆分，不占用 AI 额度；价格按生成成本与服务器开销测算，可能随成本调整。',
 ];
 
 const POLL_INTERVAL_MS = 2000;
@@ -113,6 +133,8 @@ function normalizePlans(serverPlans) {
   return serverPlans.map((p) => {
     const local = PLANS.find((x) => x.id === p.id) || {};
     const amountFen = Number(p.priceFen ?? 0);
+    // 额度以服务端为准；服务端没带 quota 时才回落到本地降级值
+    const quota = p.quota && typeof p.quota === 'object' ? p.quota : local.quota || null;
     return {
       id: p.id,
       name: p.name || local.name || p.id,
@@ -125,7 +147,7 @@ function normalizePlans(serverPlans) {
       kind: 'plan',
       btn: amountFen > 0 ? '选择此方案' : '当前可用',
       variant: amountFen > 0 ? 'primary' : 'ghost',
-      features: local.features || [],
+      features: quota ? featuresFor(quota) : local.features || [],
     };
   });
 }
@@ -192,7 +214,7 @@ export function openPricingModal() {
       el(
         'p',
         { class: 'pricing-head__sub' },
-        '按当前 3D 生成、车型识别与云托管成本测算。订阅后解锁真实模型生成，未订阅仍可体验 DEMO 模式。'
+        '整车与轮毂 AI 生成按次计费；车型识别、本地调参与部件拆解不占用额度。'
       )
     ),
     closeBtn

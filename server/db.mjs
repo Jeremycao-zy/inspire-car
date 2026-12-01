@@ -1821,7 +1821,7 @@ export async function insertPayNotification(record) {
  * index.mjs 的 PAY_PLANS.free.quota 直接引用本常量，避免两处漂移。
  * 键与消费类型一致：car / wheel / recognize / bang / plans；-1 = 无限。
  */
-export const FREE_PLAN_QUOTA = { car: 1, wheel: 1, recognize: 1, bang: 0, plans: 1 };
+export const FREE_PLAN_QUOTA = { car: 2, wheel: 0, recognize: -1, bang: 0, plans: 1 };
 
 function entitlementRow(r) {
   if (!r) return null;

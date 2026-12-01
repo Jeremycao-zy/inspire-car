@@ -2005,6 +2005,18 @@ async function handleAuthWechatMini(req, res) {
  * 价格只认这里的服务端表，前端传来的任何金额一律忽略。
  * quota 约定：-1 = 无限；次数型额度按自然月发放，加油包累加。
  */
+/*
+ * 定价依据（2026-12 真实成本核算）：
+ *   · 整车 / 轮毂 AI 生成（kind=car|wheel）走混元 3D 专业版，单次约 ¥2.00 —— 这是唯一有量级成本的项目。
+ *   · 车型识别单次 < ¥0.01，做成计费项只会处处卡用户，故所有档位 recognize=-1（不限）。
+ *   · AI 部件拆解（BANG）单次 ¥1.94–3.00；我们已有本地几何拆分（首页车轮分离同源），
+ *     不需要走 AI，故所有档位 bang=0。用户主动调 /api/bang 会得到 QUOTA_EXCEEDED，属预期。
+ *   · 本地调参（预设轮毂 / 车漆 / 姿态 / 视角）零成本，不计入任何额度。
+ *
+ * 加油包定价铁律：单价必须高于订阅单价，否则没人订阅。
+ *   pack3  ¥29/3 = ¥9.67/次 > hobby ¥29/6 ≈ ¥4.83/次 > pro ¥79/12 ≈ ¥6.58/次
+ *   pack10 ¥79/10 = ¥7.90/次（同上，梯度正确：加油包 > 低档订阅 > 高档订阅）
+ */
 const PAY_PLANS = [
   {
     id: 'free',
@@ -2021,7 +2033,7 @@ const PAY_PLANS = [
     cycle: 'month',
     priceFen: 2900,
     recommended: true,
-    quota: { car: 4, wheel: 8, recognize: -1, bang: 1, plans: 10 },
+    quota: { car: 4, wheel: 2, recognize: -1, bang: 0, plans: 20 },
   },
   {
     id: 'pro',
@@ -2029,18 +2041,31 @@ const PAY_PLANS = [
     cycle: 'month',
     priceFen: 7900,
     recommended: false,
-    quota: { car: 12, wheel: 25, recognize: -1, bang: 4, plans: -1 },
+    quota: { car: 8, wheel: 4, recognize: -1, bang: 0, plans: -1 },
   },
 ];
 const PAY_EXTRAS = [
-  { id: 'pack3', name: '加油包 3次', priceFen: 900, quota: { generation: 3 } },
-  { id: 'pack8', name: '加油包 8次', priceFen: 1900, quota: { generation: 8 } },
-  { id: 'pack20', name: '加油包 20次', priceFen: 3900, quota: { generation: 20 } },
+  { id: 'pack3', name: '加油包 3次', priceFen: 2900, quota: { generation: 3 } },
+  { id: 'pack10', name: '加油包 10次', priceFen: 7900, quota: { generation: 10 } },
 ];
+/*
+ * 已下架商品：不再对外展示、也不允许新下单，但历史上已创建且未支付的订单在回调时
+ * 仍要能查到规格并正常发货，否则会出现「钱付了、权益没到账」。
+ */
+const LEGACY_PRODUCTS = {
+  pack8: { id: 'pack8', name: '加油包 8次', priceFen: 1900, quota: { generation: 8 }, retired: true },
+  pack20: { id: 'pack20', name: '加油包 20次', priceFen: 3900, quota: { generation: 20 }, retired: true },
+};
 const PAY_PLAN_TTL_MS = 30 * 24 * 3600 * 1000; // 订阅有效期 30 天
 
+/** 当前可售商品（下单校验只能命中这里，已下架商品不可再买） */
 function findPayProduct(planId) {
   return PAY_PLANS.find((p) => p.id === planId) || PAY_EXTRAS.find((p) => p.id === planId) || null;
+}
+
+/** 发货用：额外兼容已下架商品，保证历史订单支付后仍能到账 */
+function findPayProductForFulfillment(planId) {
+  return findPayProduct(planId) || LEGACY_PRODUCTS[planId] || null;
 }
 
 /** 凭证未配置时统一返回明确错误（HTTP 200，沿用项目 fail-soft 约定） */
@@ -2294,8 +2319,11 @@ async function handlePayNotify(req, res) {
     // 状态机：只有真正从 CREATED/PAYING 跃迁到 PAID 才发放权益
     const changed = await db.markPayOrderPaid(outTradeNo, { transactionId });
     if (changed) {
-      const product = findPayProduct(order.productId);
-      const isPack = PAY_EXTRAS.some((p) => p.id === order.productId);
+      // 发货要兼容已下架商品（历史未支付订单），否则会出现「钱付了、权益没到账」
+      const product = findPayProductForFulfillment(order.productId);
+      const isPack = Boolean(
+        PAY_EXTRAS.some((p) => p.id === order.productId) || LEGACY_PRODUCTS[order.productId]
+      );
       const current = await db.getEntitlement(order.uid);
       const now = new Date();
       if (product) {

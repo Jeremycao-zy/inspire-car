@@ -52,35 +52,62 @@ const future = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
 const past = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
 
 try {
-  await check('无记录时懒创建 free，recognize 首次放行且剩余 0', async () => {
-    const r = await db.consumeQuota('qtest-lazy', 'recognize');
+  // 断言一律基于 db.FREE_PLAN_QUOTA 的相对值 —— 调价改额度时本脚本不需要跟着改
+  const FREE_CAP = db.FREE_PLAN_QUOTA.car;
+
+  await check('无记录时懒创建 free，首次放行且在额度内递减', async () => {
+    const r = await db.consumeQuota('qtest-lazy', 'car');
     assert.equal(r.ok, true);
     assert.equal(r.plan, 'free');
-    assert.equal(r.remaining, 0); // free recognize=1，用掉 1 次
+    assert.equal(r.source, 'plan');
+    assert.equal(r.remaining, FREE_CAP - 1);
     const e = await db.getEntitlement('qtest-lazy');
     assert.equal(e.plan, 'free');
-    assert.deepEqual(e.used, { recognize: 1 });
+    assert.equal(e.used.car, 1);
   });
 
   await check('额度用尽返回 QUOTA_EXCEEDED 且不再累加 used', async () => {
-    const r = await db.consumeQuota('qtest-lazy', 'recognize');
+    // 已用 1 次，先补满具体桶
+    for (let i = 1; i < FREE_CAP; i++) {
+      const filled = await db.consumeQuota('qtest-lazy', 'car');
+      assert.equal(filled.ok, true);
+    }
+    const r = await db.consumeQuota('qtest-lazy', 'car');
     assert.equal(r.ok, false);
     assert.equal(r.reason, 'QUOTA_EXCEEDED');
     assert.equal(r.remaining, 0);
     const e = await db.getEntitlement('qtest-lazy');
-    assert.equal(e.used.recognize, 1, '失败不应增加 used');
+    assert.equal(e.used.car, FREE_CAP, '失败不应增加 used');
   });
 
   await check('refundQuota 归还后可再次消费，且不小于 0', async () => {
-    await db.refundQuota('qtest-lazy', 'recognize');
+    await db.refundQuota('qtest-lazy', 'car');
     let e = await db.getEntitlement('qtest-lazy');
-    assert.equal(e.used.recognize, 0);
-    const ok = await db.consumeQuota('qtest-lazy', 'recognize');
-    assert.equal(ok.ok, true);
+    assert.equal(e.used.car, FREE_CAP - 1);
+    const ok = await db.consumeQuota('qtest-lazy', 'car');
+    assert.equal(ok.ok, true, '归还后应能再消费一次');
     // 多退几次也不应变成负数
-    await db.refundQuota('qtest-lazy', 'recognize', 5);
+    await db.refundQuota('qtest-lazy', 'car', 5);
     e = await db.getEntitlement('qtest-lazy');
-    assert.equal(e.used.recognize, 0);
+    assert.equal(e.used.car, 0);
+  });
+
+  await check('free 用户车型识别不限次（recognize=-1，连调 6 次全放行）', async () => {
+    for (let i = 0; i < 6; i++) {
+      const r = await db.consumeQuota('qtest-lazy', 'recognize');
+      assert.equal(r.ok, true);
+      assert.equal(r.source, 'unlimited');
+    }
+    const e = await db.getEntitlement('qtest-lazy');
+    assert.equal(e.plan, 'free');
+    assert.equal(e.used.recognize, undefined, '无限类型不写 used');
+  });
+
+  await check('free 用户轮毂生成零额度（wheel=0 首次即超额）', async () => {
+    const r = await db.consumeQuota('qtest-lazy', 'wheel');
+    assert.equal(r.ok, false, 'free 的 wheel 应为 0，首次就拦');
+    assert.equal(r.reason, 'QUOTA_EXCEEDED');
+    assert.equal(r.kind, 'wheel');
   });
 
   await check('quota=-1 视为无限：连续消费不记 used', async () => {
@@ -106,9 +133,8 @@ try {
       plan: 'hobby',
       periodStart: past,
       periodEnd: past,
-      quota: { car: 4, wheel: 8, recognize: -1, bang: 1, plans: 10 },
+      quota: { car: 4, wheel: 2, recognize: -1, bang: 0, plans: 20 },
     });
-    // 先假装用过一次（直接写文件不方便，改用：过期后首次消费应拿到 free 的 1 次）
     const first = await db.consumeQuota('qtest-expired', 'car');
     assert.equal(first.ok, true);
     assert.equal(first.plan, 'free', '过期后应回落 free');
@@ -116,8 +142,10 @@ try {
     assert.equal(e.plan, 'free');
     assert.deepEqual(e.quota, db.FREE_PLAN_QUOTA);
     assert.equal(e.used.car, 1, 'used 从 0 开始重新计');
+    // 补满 free 的 car 额度后再要一次就会超额
+    for (let i = 1; i < FREE_CAP; i++) await db.consumeQuota('qtest-expired', 'car');
     const second = await db.consumeQuota('qtest-expired', 'car');
-    assert.equal(second.ok, false, 'free car=1，第二次应超额');
+    assert.equal(second.ok, false, 'free 的 car 额度用尽后应超额');
   });
 
   await check('订阅 replace 重置 used；加油包 add 保留 used', async () => {
@@ -126,7 +154,7 @@ try {
       plan: 'hobby',
       periodStart: new Date().toISOString(),
       periodEnd: future,
-      quota: { car: 4, wheel: 8, recognize: -1, bang: 1, plans: 10 },
+      quota: { car: 4, wheel: 2, recognize: -1, bang: 0, plans: 20 },
     });
     let e = await db.getEntitlement('qtest-lazy');
     assert.deepEqual(e.used, {}, '订阅（replace）应把 used 清零');
@@ -155,15 +183,13 @@ try {
     assert.equal(r.kind, 'bang');
   });
 
-  await check('并发连续消费不会超发（free car=1 只成功一次）', async () => {
-    const results2 = await Promise.all([
-      db.consumeQuota('qtest-race', 'car'),
-      db.consumeQuota('qtest-race', 'car'),
-      db.consumeQuota('qtest-race', 'car'),
-    ]);
-    assert.equal(results2.filter((x) => x.ok).length, 1, '只应有 1 次成功');
+  await check('并发连续消费不会超发（并发 N+3 次只成功 cap 次）', async () => {
+    const attempts = await Promise.all(
+      Array.from({ length: FREE_CAP + 3 }, () => db.consumeQuota('qtest-race', 'car'))
+    );
+    assert.equal(attempts.filter((x) => x.ok).length, FREE_CAP, `应只有 ${FREE_CAP} 次成功`);
     const e = await db.getEntitlement('qtest-race');
-    assert.equal(e.used.car, 1);
+    assert.equal(e.used.car, FREE_CAP);
   });
 
   /* ---------- 加油包通用池（generation） ---------- */
@@ -181,35 +207,41 @@ try {
 
   await check('通用池：具体桶优先，用尽后回退 generation', async () => {
     await seedFreeWithPack('qtest-gen', 3);
-    const first = await db.consumeQuota('qtest-gen', 'car');
-    assert.equal(first.ok, true);
-    assert.equal(first.source, 'plan', '第一次应走具体桶');
-    assert.equal(first.remaining, 0);
+    // 先把具体桶耗到 0
+    for (let i = 0; i < FREE_CAP; i++) {
+      const r = await db.consumeQuota('qtest-gen', 'car');
+      assert.equal(r.ok, true);
+      assert.equal(r.source, 'plan', `第 ${i + 1} 次应走具体桶`);
+      assert.equal(r.remaining, FREE_CAP - 1 - i);
+    }
+    let e = await db.getEntitlement('qtest-gen');
+    assert.equal(e.used.car, FREE_CAP);
+    assert.equal(e.used.generation, undefined, '具体桶没用完时不应动通用池');
 
-    const second = await db.consumeQuota('qtest-gen', 'car');
-    assert.equal(second.ok, true, '具体桶用尽后应回退通用池');
-    assert.equal(second.source, 'generation');
-    assert.equal(second.remaining, 2);
+    const pooled = await db.consumeQuota('qtest-gen', 'car');
+    assert.equal(pooled.ok, true, '具体桶用尽后应回退通用池');
+    assert.equal(pooled.source, 'generation');
+    assert.equal(pooled.remaining, 2);
 
-    const e = await db.getEntitlement('qtest-gen');
-    assert.equal(e.used.car, 1);
+    e = await db.getEntitlement('qtest-gen');
+    assert.equal(e.used.car, FREE_CAP);
     assert.equal(e.used.generation, 1);
   });
 
   await check('通用池：refund 按 source 退回正确桶', async () => {
     await seedFreeWithPack('qtest-refund', 3);
-    await db.consumeQuota('qtest-refund', 'car'); // plan
+    for (let i = 0; i < FREE_CAP; i++) await db.consumeQuota('qtest-refund', 'car'); // plan
     const gen = await db.consumeQuota('qtest-refund', 'car'); // generation
     assert.equal(gen.source, 'generation');
 
     await db.refundQuota('qtest-refund', 'car', 1, 'generation');
     let e = await db.getEntitlement('qtest-refund');
     assert.equal(e.used.generation, 0, 'generation 应退回');
-    assert.equal(e.used.car, 1, 'car 不应被误退');
+    assert.equal(e.used.car, FREE_CAP, 'car 不应被误退');
 
     await db.refundQuota('qtest-refund', 'car', 1, 'plan');
     e = await db.getEntitlement('qtest-refund');
-    assert.equal(e.used.car, 0, 'plan 桶应退回');
+    assert.equal(e.used.car, FREE_CAP - 1, 'plan 桶应退回');
     assert.equal(e.used.generation, 0);
   });
 
