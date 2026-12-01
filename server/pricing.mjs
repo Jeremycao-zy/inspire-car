@@ -14,22 +14,28 @@
 import { FREE_PLAN_QUOTA } from './db.mjs';
 
 /*
- * 定价依据（真实成本核算）：
- *   · 整车 / 轮毂 AI 生成（kind=car|wheel）走混元 3D 专业版，单次约 ¥2.00 —— 唯一有量级成本的项目。
+ * 定价依据（真实成本核算，2026-12 核实）：
+ *   · kind=car（整车）：车模生成 ¥2.00 + **自动 BANG 拆解 ¥3.00** = **¥5.00/次**。
+ *     自动 BANG 是必需的：图生 3D 输出单一焊接 mesh（全部 GLB 均 meshes=1/nodes=1），
+ *     本地拿不到轮心，轮位的绝对轴坐标只能由 BANG 实测；去掉会让轮位偏 11–98mm
+ *     （见 src/tuning/chassis.js:157-162、src/ui/panel.js 的 BANG 注释）。
+ *   · kind=wheel（轮毂）：只走车模生成，不跑自动 BANG，**¥2.00/次**。
  *   · 车型识别单次 < ¥0.01，做成计费项只会处处卡用户，故所有档位 recognize=-1（不限）。
- *   · AI 部件拆解（BANG）单次 ¥1.94–3.00；我们已有本地几何拆分（首页车轮分离同源），
- *     不需要走 AI，故所有档位 bang=0。用户主动调 /api/bang 会得到 QUOTA_EXCEEDED，属预期。
+ *   · bang 额度全档位 0：自动 BANG 已在生成时跑完，手动"重新拆解"没有使用场景，
+ *     前端入口已隐藏（panel.js BANG_REMOTE_ENTRY_ENABLED = false）。
  *   · 本地调参（预设轮毂 / 车漆 / 姿态 / 视角）零成本，不计入任何额度。
  *
  * 定价铁律（改额度前必须按「car + wheel 总次数」重算单价，不要在分母里只算 car）：
  *   1. 订阅单价必须随档位递减：free > hobby > pro
  *   2. 加油包单价必须高于**所有**订阅档位
- *   当前梯度：
- *     hobby ¥29 / (4+2=6 次)   = ¥4.83/次，成本 ¥12，毛利 59%
- *     pro   ¥79 / (12+6=18 次) = ¥4.39/次，成本 ¥36，毛利 54%
+ *   3. 成本按 car=¥5 / wheel=¥2 加权算，不要一律按 ¥2（那样会把毛利算高一倍）
+ *   当前梯度（成本 = car×5 + wheel×2）：
+ *     hobby ¥29 / (3+1=4 次)  = ¥7.25/次，成本 ¥17，毛利 41%
+ *     pro   ¥79 / (8+3=11 次) = ¥7.18/次，成本 ¥46，毛利 42%
  *     pack3  ¥29 / 3 次 = ¥9.67/次，pack10 ¥79 / 10 次 = ¥7.90/次
- *   踩过的坑：pro 曾给 8车+4轮=12 次（¥6.58/次），比 hobby 的 6 次（¥4.83/次）更贵，
- *   用户买两个 hobby（¥58 得 12 次）比买一个 pro（¥79 得 12 次）还便宜 → 中间档被套利。
+ *   踩过的坑（都会让中间档被套利，或卖一单亏一单）：
+ *     · pro 曾给 8车+4轮=12 次（¥6.58/次）比 hobby 6 次（¥4.83/次）更贵 → 中间档没人买。
+ *     · 曾按 ¥2/次成本给 4车+2轮 / 12车+6轮，实际成本 ¥24 / ¥72 → 毛利仅 17% / 9%。
  *   scripts/verify-quota.mjs 有单价严格递减断言，改坏了会直接测试失败。
  */
 export const PAY_PLANS = [
@@ -48,7 +54,8 @@ export const PAY_PLANS = [
     cycle: 'month',
     priceFen: 2900,
     recommended: true,
-    quota: { car: 4, wheel: 2, recognize: -1, bang: 0, plans: 20 },
+    // 3车+1轮=4 次 → ¥7.25/次，成本 ¥17（3×5+1×2），毛利 41%
+    quota: { car: 3, wheel: 1, recognize: -1, bang: 0, plans: 20 },
   },
   {
     id: 'pro',
@@ -56,8 +63,9 @@ export const PAY_PLANS = [
     cycle: 'month',
     priceFen: 7900,
     recommended: false,
-    // 12+6=18 次 → ¥4.39/次，必须低于 hobby 的 ¥4.83/次（见上方定价铁律）
-    quota: { car: 12, wheel: 6, recognize: -1, bang: 0, plans: -1 },
+    // 8车+3轮=11 次 → ¥7.18/次，成本 ¥46（8×5+3×2），毛利 42%
+    // 必须低于 hobby 的 ¥7.25/次（见上方定价铁律）
+    quota: { car: 8, wheel: 3, recognize: -1, bang: 0, plans: -1 },
   },
 ];
 
