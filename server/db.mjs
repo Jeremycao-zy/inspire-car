@@ -226,10 +226,13 @@ async function migrate() {
       period_start  TIMESTAMPTZ,
       period_end    TIMESTAMPTZ,
       quota         JSONB NOT NULL DEFAULT '{}'::jsonb,
+      used          JSONB NOT NULL DEFAULT '{}'::jsonb,
       updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `);
   await pool.query('ALTER TABLE entitlements ADD COLUMN IF NOT EXISTS quota JSONB NOT NULL DEFAULT \'{}\'::jsonb');
+  // used：本周期各类型已用次数，与 quota 同构；周期过期由消费侧判定并归零
+  await pool.query('ALTER TABLE entitlements ADD COLUMN IF NOT EXISTS used JSONB NOT NULL DEFAULT \'{}\'::jsonb');
 
   // 社区模块：论坛主题 / 论坛回复 / 资讯（自动更新内容）
   // category 约定：
@@ -1813,6 +1816,13 @@ export async function insertPayNotification(record) {
   return true;
 }
 
+/**
+ * 免费套餐额度 —— 单一真值。
+ * index.mjs 的 PAY_PLANS.free.quota 直接引用本常量，避免两处漂移。
+ * 键与消费类型一致：car / wheel / recognize / bang / plans；-1 = 无限。
+ */
+export const FREE_PLAN_QUOTA = { car: 1, wheel: 1, recognize: 1, bang: 0, plans: 1 };
+
 function entitlementRow(r) {
   if (!r) return null;
   return {
@@ -1821,6 +1831,7 @@ function entitlementRow(r) {
     periodStart: iso(r.period_start ?? r.periodStart),
     periodEnd: iso(r.period_end ?? r.periodEnd),
     quota: r.quota && typeof r.quota === 'object' ? r.quota : {},
+    used: r.used && typeof r.used === 'object' ? r.used : {},
     updatedAt: iso(r.updated_at ?? r.updatedAt),
   };
 }
@@ -1850,29 +1861,210 @@ export async function upsertEntitlement(uid, { plan, periodStart, periodEnd, quo
     }
     finalQuota = merged;
   }
+  // 订阅（replace）开启新周期 → 已用次数归零；加油包（add）沿用已用
+  const resetUsed = quotaMode !== 'add';
   if (dbMode === 'sql') {
     await pool.query(
-      `INSERT INTO entitlements (uid, plan, period_start, period_end, quota, updated_at)
-       VALUES ($1,$2,$3,$4,$5::jsonb,now())
+      `INSERT INTO entitlements (uid, plan, period_start, period_end, quota, used, updated_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,'{}'::jsonb,now())
        ON CONFLICT (uid) DO UPDATE SET
          plan=EXCLUDED.plan, period_start=EXCLUDED.period_start,
-         period_end=EXCLUDED.period_end, quota=EXCLUDED.quota, updated_at=now()`,
-      [String(uid), String(plan || 'free'), periodStart || null, periodEnd || null, JSON.stringify(finalQuota)]
+         period_end=EXCLUDED.period_end, quota=EXCLUDED.quota,
+         used=CASE WHEN $6::boolean THEN '{}'::jsonb ELSE entitlements.used END,
+         updated_at=now()`,
+      [
+        String(uid),
+        String(plan || 'free'),
+        periodStart || null,
+        periodEnd || null,
+        JSON.stringify(finalQuota),
+        resetUsed,
+      ]
     );
     return getEntitlement(uid);
   }
   const list = readPayJson(ENTITLEMENTS_FILE);
   const idx = list.findIndex((e) => e.uid === String(uid));
+  const prevUsed = idx >= 0 && list[idx].used && typeof list[idx].used === 'object' ? list[idx].used : {};
   const next = {
     uid: String(uid),
     plan: String(plan || 'free'),
     periodStart: periodStart || null,
     periodEnd: periodEnd || null,
     quota: finalQuota,
+    used: resetUsed ? {} : { ...prevUsed },
     updatedAt: new Date().toISOString(),
   };
   if (idx >= 0) list[idx] = next;
   else list.push(next);
   writePayJson(ENTITLEMENTS_FILE, list);
   return entitlementRow(next);
+}
+
+/**
+ * 扣减额度（消费侧门禁）。
+ *
+ * 规则：
+ *   · 无权益记录 → 懒创建一条 free，quota=FREE_PLAN_QUOTA、used={}。
+ *   · periodEnd 已过期 → 视为订阅失效，回落 free 额度且 used 归零（写回）。
+ *   · quota[kind] === -1 → 无限，直接放行且不记 used。
+ *   · quota 未定义该 kind（配置缺失）→ 放行，避免把用户锁死在功能外。
+ *   · 剩余不足 → 不扣减，返回 QUOTA_EXCEEDED。
+ *
+ * 原子性：SQL 用事务 + SELECT ... FOR UPDATE；JSON 回退的 read→write 在 Node
+ * 单线程内同步完成，中间不会插入其它请求。
+ *
+ * @returns {{ok:true, plan, kind, remaining, unlimited?}|{ok:false, reason:'QUOTA_EXCEEDED', kind, remaining:0, plan}}
+ */
+export async function consumeQuota(uid, kind, amount = 1) {
+  const key = String(kind || '');
+  const n = Math.max(1, Number(amount) || 1);
+  if (!uid || !key) {
+    return { ok: false, reason: 'INVALID_QUOTA_REQUEST', kind: key, remaining: 0, plan: 'free' };
+  }
+
+  if (dbMode === 'sql') {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      let row = (await client.query('SELECT * FROM entitlements WHERE uid=$1 FOR UPDATE', [String(uid)]))
+        .rows[0];
+      if (!row) {
+        await client.query(
+          `INSERT INTO entitlements (uid, plan, period_start, period_end, quota, used, updated_at)
+           VALUES ($1,'free',now(),NULL,$2::jsonb,'{}'::jsonb,now())
+           ON CONFLICT (uid) DO NOTHING`,
+          [String(uid), JSON.stringify(FREE_PLAN_QUOTA)]
+        );
+        row = (await client.query('SELECT * FROM entitlements WHERE uid=$1 FOR UPDATE', [String(uid)]))
+          .rows[0];
+      }
+      let plan = row.plan;
+      let quota = row.quota && typeof row.quota === 'object' ? row.quota : { ...FREE_PLAN_QUOTA };
+      let used = row.used && typeof row.used === 'object' ? { ...row.used } : {};
+      if (row.period_end && new Date(row.period_end).getTime() < Date.now()) {
+        plan = 'free';
+        quota = { ...FREE_PLAN_QUOTA };
+        used = {};
+        await client.query(
+          `UPDATE entitlements
+             SET plan='free', quota=$2::jsonb, used='{}'::jsonb,
+                 period_start=now(), period_end=NULL, updated_at=now()
+           WHERE uid=$1`,
+          [String(uid), JSON.stringify(FREE_PLAN_QUOTA)]
+        );
+      }
+      const limit = Number(quota[key]);
+      if (!Number.isFinite(limit) || limit === -1) {
+        await client.query('COMMIT');
+        return { ok: true, plan, kind: key, remaining: -1, unlimited: true };
+      }
+      const already = Number(used[key] || 0);
+      const left = limit - already;
+      if (left < n) {
+        await client.query('COMMIT');
+        return { ok: false, reason: 'QUOTA_EXCEEDED', kind: key, remaining: Math.max(0, left), plan };
+      }
+      used[key] = already + n;
+      await client.query('UPDATE entitlements SET used=$2::jsonb, updated_at=now() WHERE uid=$1', [
+        String(uid),
+        JSON.stringify(used),
+      ]);
+      await client.query('COMMIT');
+      return { ok: true, plan, kind: key, remaining: Math.max(0, limit - used[key]) };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  const list = readPayJson(ENTITLEMENTS_FILE);
+  let idx = list.findIndex((e) => e.uid === String(uid));
+  let rec = idx >= 0 ? list[idx] : null;
+  if (!rec) {
+    rec = {
+      uid: String(uid),
+      plan: 'free',
+      periodStart: new Date().toISOString(),
+      periodEnd: null,
+      quota: { ...FREE_PLAN_QUOTA },
+      used: {},
+      updatedAt: new Date().toISOString(),
+    };
+    list.push(rec);
+    idx = list.length - 1;
+  }
+  if (!rec.quota || typeof rec.quota !== 'object') rec.quota = { ...FREE_PLAN_QUOTA };
+  if (!rec.used || typeof rec.used !== 'object') rec.used = {};
+  if (rec.periodEnd && new Date(rec.periodEnd).getTime() < Date.now()) {
+    rec.plan = 'free';
+    rec.quota = { ...FREE_PLAN_QUOTA };
+    rec.used = {};
+    rec.periodStart = new Date().toISOString();
+    rec.periodEnd = null;
+  }
+  rec.updatedAt = new Date().toISOString();
+  const limit = Number(rec.quota[key]);
+  if (!Number.isFinite(limit) || limit === -1) {
+    writePayJson(ENTITLEMENTS_FILE, list);
+    return { ok: true, plan: rec.plan, kind: key, remaining: -1, unlimited: true };
+  }
+  const already = Number(rec.used[key] || 0);
+  const left = limit - already;
+  if (left < n) {
+    writePayJson(ENTITLEMENTS_FILE, list);
+    return { ok: false, reason: 'QUOTA_EXCEEDED', kind: key, remaining: Math.max(0, left), plan: rec.plan };
+  }
+  rec.used[key] = already + n;
+  writePayJson(ENTITLEMENTS_FILE, list);
+  return { ok: true, plan: rec.plan, kind: key, remaining: Math.max(0, limit - rec.used[key]) };
+}
+
+/**
+ * 归还本次预扣的额度（生成失败时调用）。used[kind] 减回去，不小于 0。
+ * 未扣过该类型则直接返回，不做任何写入。
+ */
+export async function refundQuota(uid, kind, amount = 1) {
+  const key = String(kind || '');
+  const n = Math.max(1, Number(amount) || 1);
+  if (!uid || !key) return;
+
+  if (dbMode === 'sql') {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const row = (await client.query('SELECT used FROM entitlements WHERE uid=$1 FOR UPDATE', [String(uid)]))
+        .rows[0];
+      if (!row) {
+        await client.query('COMMIT');
+        return;
+      }
+      const used = row.used && typeof row.used === 'object' ? { ...row.used } : {};
+      if (used[key] === undefined) {
+        await client.query('COMMIT');
+        return;
+      }
+      used[key] = Math.max(0, Number(used[key] || 0) - n);
+      await client.query('UPDATE entitlements SET used=$2::jsonb, updated_at=now() WHERE uid=$1', [
+        String(uid),
+        JSON.stringify(used),
+      ]);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+
+  const list = readPayJson(ENTITLEMENTS_FILE);
+  const rec = list.find((e) => e.uid === String(uid));
+  if (!rec || !rec.used || typeof rec.used !== 'object' || rec.used[key] === undefined) return;
+  rec.used[key] = Math.max(0, Number(rec.used[key] || 0) - n);
+  rec.updatedAt = new Date().toISOString();
+  writePayJson(ENTITLEMENTS_FILE, list);
 }

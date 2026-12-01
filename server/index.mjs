@@ -250,6 +250,32 @@ async function handleGenerate(req, res) {
     return;
   }
 
+  /* ---------- 消费侧额度门禁 ----------
+   * 续等已有任务（resumeJobId）不重复扣额度，但仍需登录；
+   * 首次提交按 kind 预扣一次：成功（emit done）结算，失败/中断/演示模式回滚。 */
+  let quota;
+  if (body.resumeJobId) {
+    const uid = await authUid(req);
+    if (!uid) {
+      sendJson(res, 401, { ok: false, error: 'AUTH_REQUIRED', message: '请先登录后再使用生成功能' });
+      return;
+    }
+    quota = { uid, plan: null, remaining: -1, refund: () => {} };
+  } else {
+    quota = await requireQuota(req, res, kind);
+  }
+  if (!quota) return;
+
+  let quotaSettled = false;
+  const keepQuota = () => {
+    quotaSettled = true;
+  };
+  const refundQuotaOnce = () => {
+    if (quotaSettled) return;
+    quotaSettled = true;
+    quota.refund();
+  };
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -259,11 +285,24 @@ async function handleGenerate(req, res) {
   });
 
   let closed = false;
+  // 客户端中断 = 本次没拿到结果，回滚预扣额度
   req.on('close', () => {
     closed = true;
+    refundQuotaOnce();
   });
+  // 流关闭兜底（含未显式 end 的失败分支；结算过则为幂等空操作）
+  res.on('close', () => refundQuotaOnce());
+
+  // 演示模式（无凭证）不消耗真实额度：demoRun 阻止 done 事件结算额度
+  let demoRun = false;
   const emit = (obj) => {
     if (closed) return;
+    const stage = obj && obj.stage;
+    if (stage === 'done') {
+      if (!demoRun) keepQuota();
+    } else if (QUOTA_FAIL_STAGES.has(stage)) {
+      refundQuotaOnce();
+    }
     res.write(`data: ${JSON.stringify(obj)}\n\n`);
   };
   const fail = (msg, detail) => {
@@ -332,6 +371,7 @@ async function handleGenerate(req, res) {
 
   /* ---------- DEMO 模式：不消耗额度，走预置模型 ---------- */
   if (!token) {
+    demoRun = true; // 演示模型不占真实额度
     const demoFile = kind === 'wheel' ? 'wheel.glb' : 'base-high-shaded.glb';
     const demoUrl = `/models/${demoFile}`;
     const steps =
@@ -1305,6 +1345,20 @@ async function handleBang(req, res) {
     : 'None';
   const geometryFileFormat = body.geometryFileFormat || 'glb';
 
+  // 主动拆解按 bang 扣额度（整车生成内部自动触发的拆解不扣，见 handleGenerate 注释）
+  const quota = await requireQuota(req, res, 'bang');
+  if (!quota) return;
+
+  let quotaSettled = false;
+  const keepQuota = () => {
+    quotaSettled = true;
+  };
+  const refundQuotaOnce = () => {
+    if (quotaSettled) return;
+    quotaSettled = true;
+    quota.refund();
+  };
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -1316,9 +1370,19 @@ async function handleBang(req, res) {
   let closed = false;
   req.on('close', () => {
     closed = true;
+    refundQuotaOnce();
   });
+  res.on('close', () => refundQuotaOnce());
+
+  let demoRun = false;
   const emit = (obj) => {
     if (closed) return;
+    const stage = obj && obj.stage;
+    if (stage === 'done') {
+      if (!demoRun) keepQuota();
+    } else if (QUOTA_FAIL_STAGES.has(stage)) {
+      refundQuotaOnce();
+    }
     res.write(`data: ${JSON.stringify(obj)}\n\n`);
   };
   const fail = (msg, detail) => {
@@ -1341,6 +1405,7 @@ async function handleBang(req, res) {
 
   /* ---------- DEMO 降级：把源 GLB 当作单部件返回 ---------- */
   if (!token) {
+    demoRun = true; // 演示拆解不占真实额度
     try {
       const resolved = await resolveBangModel(modelUrl);
       if (!resolved || !resolved.modelBuffer) {
@@ -1691,7 +1756,20 @@ async function handleRecognize(req, res) {
     sendJson(res, 400, { error: '缺少图片' });
     return;
   }
-  const r = await vision.recognize({ dataUrl: first.dataUrl });
+
+  const quota = await requireQuota(req, res, 'recognize');
+  if (!quota) return;
+
+  let r;
+  try {
+    r = await vision.recognize({ dataUrl: first.dataUrl });
+  } catch (e) {
+    // 服务端自身异常才回滚；上游已受理的业务失败（available:false）不回滚
+    quota.refund();
+    console.error('[recognize] 识别异常，已回滚额度：', e?.message || e);
+    sendJson(res, 500, { ok: false, error: 'RECOGNIZE_FAILED', message: '车型识别失败，请重试' });
+    return;
+  }
   sendJson(res, 200, r);
 }
 
@@ -1931,7 +2009,8 @@ const PAY_PLANS = [
     cycle: 'month',
     priceFen: 0,
     recommended: false,
-    quota: { car: 1, wheel: 1, recognize: 1, bang: 0, plans: 1 },
+    // 单一真值在 db.FREE_PLAN_QUOTA（消费侧懒创建 free 权益时用同一份）
+    quota: { ...db.FREE_PLAN_QUOTA },
   },
   {
     id: 'hobby',
@@ -1968,6 +2047,65 @@ function payNotConfigured(res) {
     error: 'PAY_NOT_CONFIGURED',
     message: '微信支付尚未配置，请联系管理员',
   });
+}
+
+/** 生成类 SSE 的失败终态：出现即回滚本次预扣额度（done 才是唯一算成功的出口） */
+const QUOTA_FAIL_STAGES = new Set(['error', 'auth_error', 'quota_exceeded', 'timeout']);
+
+/**
+ * 生成类接口的统一额度门禁（消费侧）。
+ *
+ * 通过时先预扣一次额度，返回 { uid, plan, remaining, refund }；
+ * 失败时已经写好响应并返回 null，调用方直接 return 即可。
+ *
+ * 约定：
+ *   · 未登录      → HTTP 401 { ok:false, error:'AUTH_REQUIRED' }
+ *   · 额度用尽    → HTTP 200 { ok:false, error:'QUOTA_EXCEEDED', kind, remaining:0, plan }
+ *     （沿用项目 fail-soft 200 约定，不用 402）
+ *
+ * 失败回滚：调用方在生成失败分支调用 refund()，把本次预扣还回去。
+ */
+async function requireQuota(req, res, kind) {
+  const uid = await authUid(req);
+  if (!uid) {
+    sendJson(res, 401, {
+      ok: false,
+      error: 'AUTH_REQUIRED',
+      message: '请先登录后再使用生成功能',
+    });
+    return null;
+  }
+  let r;
+  try {
+    r = await db.consumeQuota(uid, kind);
+  } catch (e) {
+    // 额度校验自身出错不能放行，也不该 500 崩掉前端：给明确 code 让用户重试
+    console.error('[quota] 额度扣减失败：', e?.message || e);
+    sendJson(res, 500, {
+      ok: false,
+      error: 'QUOTA_CHECK_FAILED',
+      message: '额度校验失败，请稍后重试',
+    });
+    return null;
+  }
+  if (!r.ok) {
+    sendJson(res, 200, {
+      ok: false,
+      error: 'QUOTA_EXCEEDED',
+      kind,
+      remaining: 0,
+      plan: r.plan || 'free',
+      message: '本月该功能次数已用完，升级方案可继续使用',
+    });
+    return null;
+  }
+  return {
+    uid,
+    plan: r.plan,
+    remaining: r.remaining,
+    refund: () =>
+      db.refundQuota(uid, kind).catch((e) => console.warn('[quota] 额度回滚失败：', e?.message || e)),
+  };
 }
 
 /** GET /api/pay/plans —— 服务端权威商品表 */
@@ -2183,7 +2321,19 @@ async function handlePayNotify(req, res) {
   }
 }
 
-/** GET /api/me/entitlement —— 当前用户会员等级 / 有效期 / 剩余额度 */
+/** 逐类型算剩余：-1（无限）原样保留，其余取 max(0, quota-used) */
+function remainingOf(quota, used) {
+  const out = {};
+  const keys = new Set([...Object.keys(quota || {}), ...Object.keys(used || {})]);
+  for (const k of keys) {
+    const limit = Number(quota?.[k]);
+    if (!Number.isFinite(limit)) continue;
+    out[k] = limit === -1 ? -1 : Math.max(0, limit - Number(used?.[k] || 0));
+  }
+  return out;
+}
+
+/** GET /api/me/entitlement —— 当前用户会员等级 / 有效期 / 额度 / 已用 / 剩余 */
 async function handleGetEntitlement(req, res) {
   const uid = await authUid(req);
   if (!uid) {
@@ -2191,15 +2341,30 @@ async function handleGetEntitlement(req, res) {
     return;
   }
   const entitlement = await db.getEntitlement(uid);
+  // 周期已过期：对外按 free 展示（消费侧会在下次调用时真正写回回落）
+  const expired =
+    entitlement?.periodEnd && new Date(entitlement.periodEnd).getTime() < Date.now();
+  const view = expired
+    ? { ...entitlement, plan: 'free', quota: { ...db.FREE_PLAN_QUOTA }, used: {}, periodEnd: null }
+    : entitlement || {
+        uid,
+        plan: 'free',
+        periodStart: null,
+        periodEnd: null,
+        quota: { ...db.FREE_PLAN_QUOTA },
+        used: {},
+        updatedAt: null,
+      };
+  const used = view.used && typeof view.used === 'object' ? view.used : {};
   sendJson(res, 200, {
     ok: true,
-    entitlement: entitlement || {
-      uid,
-      plan: 'free',
-      periodStart: null,
-      periodEnd: null,
-      quota: PAY_PLANS[0].quota,
-      updatedAt: null,
+    entitlement: {
+      plan: view.plan,
+      periodStart: view.periodStart,
+      periodEnd: view.periodEnd,
+      quota: view.quota,
+      used,
+      remaining: remainingOf(view.quota, used),
     },
   });
 }
