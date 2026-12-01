@@ -45,6 +45,7 @@ import { showComplianceCard } from './ui/compliance.js';
 import { fetchMe, consumeOAuthCallback } from './auth.js';
 import { showAuthOverlay } from './ui/auth.js';
 import { initTheme } from './ui/theme.js';
+import { refreshQuota } from './ui/quota.js';
 import { loading3D } from './ui/loading3d.js';
 import { initErrorReporter } from './ui/errorReporter.js';
 import './ui/styles.css';
@@ -1421,10 +1422,14 @@ const app = {
       hideOverlay();
       return { count, parts };
     } catch (e) {
-      console.error('[bang]', e);
       hideOverlay();
+      // 会员额度 / 登录门禁：提示层已由 quota.js 弹出，不再叠原生 alert
+      if (e?.handled) return null;
+      console.error('[bang]', e);
       alert(`BANG 拆解失败：${e.message}`);
       return null;
+    } finally {
+      refreshQuota();
     }
   },
 
@@ -1955,6 +1960,14 @@ async function runGenerate({ kind, files, images, resumeJobId, resumeKey, resume
     u.setRecog('识别车型中…');
     u.setStatus('识别车型中…');
     const rec = await recognize(files).catch(() => null);
+    // 识别额度用尽 / 未登录：quota.js 已弹提示，中止本次生成（恢复渲染循环，避免一直暂停）
+    if (rec?.reason === 'handled') {
+      u.setStatus('本月车型识别次数已用完，未开始生成（未消耗额度）', 'warn');
+      refreshQuota();
+      const studioVisible = !document.getElementById('garage')?.classList.contains('hidden');
+      if (studioVisible) viewer.resume();
+      return;
+    }
     if (rec?.available) {
       u.setTaskName(rec.fullName || '');
       const pct = Math.round((rec.confidence || 0) * 100);
@@ -2102,6 +2115,8 @@ async function runGenerate({ kind, files, images, resumeJobId, resumeKey, resume
     handleGenerateError(kind, e);
   } finally {
     u.setProgress(0);
+    // 生成必消耗额度：无论成功失败都重拉一次权益，让面板上「本月剩余 x/y 次」跟上
+    refreshQuota();
     // 仅在仍处工作台时恢复渲染；若用户已返回车库（returnToGarage 已暂停），
     // 不应在此强行 resume 一个隐藏画布，避免无谓的 GPU 占用。
     const studioVisible = !document.getElementById('garage')?.classList.contains('hidden');
@@ -2187,6 +2202,15 @@ function handleGenerateError(kind, e) {
   const meta = KIND_META[kind];
   const reason = e instanceof GenerateError ? e.reason : 'fail';
   const images = e instanceof GenerateError ? e.images : null;
+
+  // 会员额度 / 登录门禁：提示层已由 quota.js 弹出，这里只把上传区状态收尾，
+  // 不再叠一层自己的错误文案与恢复按钮（否则同一件事弹两遍）。
+  if (e?.handled) {
+    u.setStatus('本月额度不足，未开始生成（未消耗额度）', 'warn');
+    u.setActions([]);
+    refreshQuota();
+    return;
+  }
 
   // 所有失败路径都提供的兜底按钮，文案必须带"演示"
   const demoAction = {

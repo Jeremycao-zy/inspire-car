@@ -1,0 +1,136 @@
+/**
+ * quota.css — 额度提示层 / 剩余次数小字 / toast
+ *
+ * 与订阅弹窗（subscribe.css）同一套视觉语言：深空紫黑玻璃卡 + 霓虹青强调色。
+ */
+
+/* 轻浮层：不打断浏览，只盖住生成入口所在区域 */
+.quota-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(8, 9, 16, 0.66);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.18s ease, visibility 0.18s ease;
+}
+.quota-overlay.on {
+  opacity: 1;
+  visibility: visible;
+}
+
+.quota-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 24px 24px 20px;
+  border-radius: 18px;
+  background: rgba(18, 18, 20, 0.94);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  transform: translateY(10px) scale(0.985);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.quota-overlay.on .quota-card {
+  transform: translateY(0) scale(1);
+}
+
+.quota-card__eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--neon-cyan, var(--accent, #00f0ff));
+  margin-bottom: 8px;
+}
+.quota-card__title {
+  margin: 0 0 10px;
+  font-size: 18px;
+  font-weight: 800;
+  color: #fff;
+  line-height: 1.35;
+}
+.quota-card__desc {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-dim, #9aa7c7);
+}
+.quota-card__actions {
+  display: flex;
+  gap: 10px;
+}
+.quota-btn {
+  appearance: none;
+  cursor: pointer;
+  flex: 1 1 0;
+  height: 42px;
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 800;
+  transition: transform 0.12s ease, box-shadow 0.18s ease, border-color 0.15s ease;
+}
+.quota-btn:hover {
+  transform: translateY(-1px);
+}
+.quota-btn.primary {
+  border: 0;
+  color: var(--bg, #0b0d12);
+  background: var(--accent, #00f0ff);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+}
+.quota-btn.ghost {
+  color: var(--text, #e8f6ff);
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--line-2, rgba(255, 255, 255, 0.14));
+}
+
+/* 生成入口下方的剩余次数小字 */
+.quota-hint {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: var(--text-faint, #6b7390);
+}
+.quota-hint:empty {
+  display: none;
+}
+
+/* 轻提示 */
+#quota-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(16px);
+  z-index: 320;
+  max-width: min(520px, calc(100vw - 40px));
+  padding: 12px 20px;
+  border-radius: 12px;
+  background: #14233c;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+  box-shadow: 0 12px 32px rgba(16, 34, 70, 0.28);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
+}
+#quota-toast.on {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+@media (max-width: 480px) {
+  .quota-card {
+    padding: 20px 18px 16px;
+  }
+  .quota-card__title {
+    font-size: 16px;
+  }
+}

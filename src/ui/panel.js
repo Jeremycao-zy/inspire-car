@@ -18,6 +18,7 @@ import { createClearanceReport } from './clearanceReport.js';
 import { renderMyWheels } from './myWheels.js';
 import { buildWheelStudio } from './wheelStudio.js';
 import { mountThemeToggle } from './theme.js';
+import { onQuotaChange, refreshQuota, remainingText } from './quota.js';
 import {
   fenderStatus,
   groundClearanceStatus,
@@ -195,6 +196,14 @@ function makeUploader({ title, hint, onFiles, recognition = true, guide = null }
   const thumbs = el('div', { class: 'thumbs' });
   const bar = el('div', { class: 'prog-bar' }, el('div', { class: 'prog-fill' }));
   const status = el('div', { class: 'upload-status' }, hint);
+  // 会员剩余次数（登录后由 quota.js 填；未登录 / 接口不可用时保持空 → CSS 不占位）。
+  // 可能出现在多个位置（上传区 / 轮毂工坊侧栏卡），由 setQuota 统一写。
+  const quotaNodes = [];
+  function makeQuotaLine() {
+    const node = el('div', { class: 'quota-hint' }, '');
+    quotaNodes.push(node);
+    return node;
+  }
   // 失败后的恢复操作（继续等待 / 重试 / 换票后重试 / 改用演示模型）
   const actions = el('div', { class: 'upload-actions' });
   // 失败原因的展开细节（错误码、JobId 等），默认收起
@@ -254,6 +263,7 @@ function makeUploader({ title, hint, onFiles, recognition = true, guide = null }
       thumbs,
       bar,
       status,
+      makeQuotaLine(),
       actions,
       detail,
       nameWrap,
@@ -292,7 +302,9 @@ function makeUploader({ title, hint, onFiles, recognition = true, guide = null }
         'div',
         { class: 'ws-trigger__body' },
         el('div', { class: 'dz-title' }, title),
-        el('div', { class: 'ws-trigger__hint' }, hint)
+        el('div', { class: 'ws-trigger__hint' }, hint),
+        // 侧栏常驻剩余次数：生成完成后这张卡仍在，用户随时能看到额度
+        makeQuotaLine()
       ),
       el('div', { class: 'ws-trigger__go', 'aria-hidden': 'true' }, '›'),
       input
@@ -325,6 +337,7 @@ function makeUploader({ title, hint, onFiles, recognition = true, guide = null }
       thumbs,
       bar,
       status,
+      makeQuotaLine(),
       actions,
       detail,
       nameWrap,
@@ -364,6 +377,10 @@ function makeUploader({ title, hint, onFiles, recognition = true, guide = null }
     setProgress(p) {
       bar.style.display = p > 0 && p < 1 ? 'block' : 'none';
       bar.firstChild.style.width = `${Math.round(p * 100)}%`;
+    },
+    /** 会员剩余次数小字；传空串即隐藏（同一上传区的多个位置一起更新） */
+    setQuota(text) {
+      for (const node of quotaNodes) node.textContent = text || '';
     },
     setThumbs(files) {
       // 回收上一轮的 blob URL（原实现只管创建、从不 revoke，会越积越多）
@@ -604,6 +621,14 @@ export function createPanel(app, mount) {
     },
     onFiles: (files) => app.generateWheel(files),
   });
+
+  /* ---- 会员剩余次数：登录后拉一次权益，之后随权益变化（支付到账 / 登录登出）自动刷新 ----
+   * 未登录或接口不可用时不显示，保持原有上传区外观。 */
+  onQuotaChange(() => {
+    carUpload.setQuota(remainingText('car'));
+    wheelUpload.setQuota(remainingText('wheel'));
+  });
+  refreshQuota();
 
   /* ---- 轮毂生成引擎：默认 Hyper3D Rodin ----
    * 与整车的引擎下拉框分开：轮毂必须走 Hyper3D，轮辋/辐条/螺栓孔位才准，

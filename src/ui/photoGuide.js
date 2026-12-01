@@ -10,6 +10,7 @@
  */
 
 import { generateModel, GenerateError } from '../api/generate.js';
+import { refreshQuota } from './quota.js';
 import logoWordmarkUrl from '../assets/logo-wordmark-white.png';
 import logoGlyphUrl from '../assets/logo-glyph-white.png';
 import { loading3D } from './loading3d.js';
@@ -723,6 +724,7 @@ export function mountPhotoGuide({ mode = 'car', onModeled, onCancel, mount } = {
         },
       });
 
+      refreshQuota(); // 生成已扣额度：刷新剩余次数
       clearDraft();
       showOverlay('done', 1, M.doneText);
       setTimeout(() => {
@@ -775,6 +777,13 @@ export function mountPhotoGuide({ mode = 'car', onModeled, onCancel, mount } = {
   }
 
   function showError(err) {
+    // 会员额度 / 登录门禁：提示层已由 quota.js 弹出，收起进度层即可，
+    // 不再在引导页里叠一层"建模失败"文案。
+    if (err?.handled) {
+      hideOverlay();
+      refreshQuota();
+      return;
+    }
     const isGen = err instanceof GenerateError;
     const reason = isGen ? err.reason : 'fail';
     const detail = err?.message || '生成失败，请检查网络后重试。';
@@ -845,6 +854,7 @@ export function mountPhotoGuide({ mode = 'car', onModeled, onCancel, mount } = {
         resumeJobId: jobId,
         onProgress: (s) => showOverlay(s.stage, Math.min(0.98, s.progress || 0.02), s.message),
       });
+      refreshQuota(); // 生成已扣额度：刷新剩余次数
       clearDraft();
       showOverlay('done', 1, M.doneText);
       setTimeout(() => {

@@ -5,7 +5,14 @@
  *   选图 → 前端压缩（≤2048px / JPEG 0.9，保留足够轮廓与纹理细节给图生 3D）
  *        → POST /api/generate（SSE 持续回传进度）
  *        → 拿到 GLB 地址返回给调用方
+ *
+ * 额度门禁：后端会按会员权益返回 401 AUTH_REQUIRED / 200 {ok:false, error:'QUOTA_EXCEEDED'}。
+ * 这两类拒绝在这里统一交给 quota.js 弹登录引导或升级提示，并抛出 `handled` 错误，
+ * 调用方据此跳过自己的失败 UI（避免同一件事弹两遍）。
  */
+
+import { authFetch } from '../auth.js';
+import { guardQuotaError } from '../ui/quota.js';
 
 /** 把图片压到长边不超过 maxSide 的 JPEG dataURL */
 export async function shrinkImage(file, maxSide = 2048, quality = 0.9) {
@@ -64,16 +71,33 @@ export const PRECISION_TIERS = {
  * 关键约束：任何 reason 都不会自动降级到演示模型，是否改用演示模型由用户显式点击决定。
  */
 export class GenerateError extends Error {
-  constructor(message, { reason = 'fail', detail = '', jobId = '', resumeKey = '', resumeUrl = '', tokenId = '', images = null } = {}) {
+  constructor(message, { reason = 'fail', detail = '', jobId = '', resumeKey = '', resumeUrl = '', tokenId = '', images = null, handled = false } = {}) {
     super(message);
     this.name = 'GenerateError';
     this.reason = reason;
+    // handled=true：登录引导 / 额度升级提示已经弹过，调用方不要再显示自己的失败提示
+    this.handled = handled;
     this.detail = detail;
     this.jobId = jobId;
     this.resumeKey = resumeKey; // 续等所需的查询键：hyper3d=subscriptionKey / fal=statusUrl
     this.resumeUrl = resumeUrl; // fal 续等还需 responseUrl 取结果
     this.tokenId = tokenId; // 被云端拒掉的那张票的短哈希，用来判断用户有没有真的换票
     this.images = images; // 已压缩好的图，续等/重试时直接复用，不用再压一遍
+  }
+}
+
+/**
+ * 读取拒绝响应体。
+ * 后端沿用 fail-soft 约定：额度用尽等业务拒绝是 HTTP 200 + {ok:false,error}，
+ * 但登录校验是 HTTP 401，两种都要能解析出 error 码。
+ */
+async function readRejectBody(res) {
+  const text = await res.text().catch(() => '');
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: text.slice(0, 200) };
   }
 }
 
@@ -130,7 +154,7 @@ export async function generateModel({
   // 续等时可以完全没有图；否则用现成的压缩结果（按档位 maxSide/quality 压缩），没有才现压
   const images = preset || (resumeJobId ? [] : await prepareImages(files, onProgress, tier.maxSide, tier.quality));
 
-  const res = await fetch('/api/generate', {
+  const res = await authFetch('/api/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
@@ -152,10 +176,33 @@ export async function generateModel({
   });
 
   if (!res.ok || !res.body) {
-    const text = await res.text().catch(() => '');
+    const body = await readRejectBody(res);
+    // 401 AUTH_REQUIRED / QUOTA_EXCEEDED：由 quota.js 统一弹登录引导或升级提示
+    if (body && (await guardQuotaError(body))) {
+      throw new GenerateError(body.message || '额度不足', {
+        reason: body.error === 'AUTH_REQUIRED' ? 'auth' : 'quota',
+        handled: true,
+        images,
+      });
+    }
     throw new GenerateError(`服务返回 ${res.status}`, {
       reason: 'fail',
-      detail: text.slice(0, 200),
+      detail: body?.message || JSON.stringify(body || {}).slice(0, 200),
+      images,
+    });
+  }
+
+  // 额度门禁的拒绝是 HTTP 200 + JSON（不是 SSE 流）：这里先分流，
+  // 否则会被当成"空流"报「连接中断」，把用户引向错误的重试路径。
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const body = await res.json().catch(() => null);
+    if (body && (await guardQuotaError(body))) {
+      throw new GenerateError(body.message || '额度不足', { reason: 'quota', handled: true, images });
+    }
+    throw new GenerateError(body?.message || '生成接口返回异常', {
+      reason: 'fail',
+      detail: JSON.stringify(body || {}).slice(0, 200),
       images,
     });
   }
@@ -182,6 +229,17 @@ export async function generateModel({
         payload = JSON.parse(line.slice(5).trim());
       } catch {
         continue;
+      }
+
+      // 会员额度门禁（新增）：AUTH_REQUIRED / QUOTA_EXCEEDED 走统一提示
+      if (payload.error === 'AUTH_REQUIRED' || payload.error === 'QUOTA_EXCEEDED') {
+        reader.cancel().catch(() => {});
+        const handled = await guardQuotaError(payload);
+        throw new GenerateError(payload.message || '额度不足', {
+          reason: payload.error === 'AUTH_REQUIRED' ? 'auth' : 'quota',
+          handled,
+          images,
+        });
       }
 
       // 三类终止态各走各的恢复路径，都不自动降级演示模型
@@ -301,16 +359,23 @@ export async function recognize(files) {
   const best = pickRecognitionImage(files);
   if (!best) return { available: false, reason: 'error', detail: '缺少图片' };
   const dataUrl = await shrinkImage(best);
-  const r = await fetch('/api/recognize', {
+  const r = await authFetch('/api/recognize', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ images: [{ dataUrl }] }),
   });
   if (!r.ok) {
-    const t = await r.text().catch(() => '');
-    return { available: false, reason: 'error', detail: `HTTP ${r.status} ${t.slice(0, 120)}` };
+    const body = await readRejectBody(r);
+    if (body && (await guardQuotaError(body))) return { available: false, reason: 'handled' };
+    return {
+      available: false,
+      reason: 'error',
+      detail: `HTTP ${r.status} ${(body?.message || JSON.stringify(body || {})).slice(0, 120)}`,
+    };
   }
-  return await r.json();
+  const data = await r.json().catch(() => null);
+  if (data && (await guardQuotaError(data))) return { available: false, reason: 'handled' };
+  return data || { available: false, reason: 'error', detail: '识别接口返回异常' };
 }
 
 /**
@@ -340,7 +405,7 @@ export async function bangModel({
   onProgress,
   signal,
 }) {
-  const res = await fetch('/api/bang', {
+  const res = await authFetch('/api/bang', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
@@ -354,10 +419,26 @@ export async function bangModel({
   });
 
   if (!res.ok || !res.body) {
-    const text = await res.text().catch(() => '');
+    const body = await readRejectBody(res);
+    if (body && (await guardQuotaError(body))) {
+      throw new GenerateError(body.message || '额度不足', { reason: 'quota', handled: true });
+    }
     throw new GenerateError(`服务返回 ${res.status}`, {
       reason: 'fail',
-      detail: text.slice(0, 200),
+      detail: body?.message || JSON.stringify(body || {}).slice(0, 200),
+    });
+  }
+
+  // 额度门禁拒绝是 HTTP 200 + JSON，不能当 SSE 空流处理
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const body = await res.json().catch(() => null);
+    if (body && (await guardQuotaError(body))) {
+      throw new GenerateError(body.message || '额度不足', { reason: 'quota', handled: true });
+    }
+    throw new GenerateError(body?.message || '拆解接口返回异常', {
+      reason: 'fail',
+      detail: JSON.stringify(body || {}).slice(0, 200),
     });
   }
 
@@ -383,6 +464,16 @@ export async function bangModel({
         payload = JSON.parse(line.slice(5).trim());
       } catch {
         continue;
+      }
+
+      // 会员额度门禁（新增）：AUTH_REQUIRED / QUOTA_EXCEEDED 走统一提示
+      if (payload.error === 'AUTH_REQUIRED' || payload.error === 'QUOTA_EXCEEDED') {
+        reader.cancel().catch(() => {});
+        const handled = await guardQuotaError(payload);
+        throw new GenerateError(payload.message || '额度不足', {
+          reason: payload.error === 'AUTH_REQUIRED' ? 'auth' : 'quota',
+          handled,
+        });
       }
 
       // 三类终止态各走各的恢复路径，都不自动降级演示模型

@@ -59,10 +59,25 @@ export async function getOrder(orderId) {
   return parse(res);
 }
 
-/** 当前用户会员等级 / 有效期 / 剩余额度 */
+/**
+ * 当前用户会员等级 / 有效期 / 剩余额度。
+ * 返回体：{ ok, entitlement: { plan, periodStart, periodEnd, quota, used, remaining } }
+ * quota / used / remaining 的键为 car | wheel | recognize | bang | plans，-1 = 无限。
+ */
 export async function getEntitlement() {
   const res = await authFetch('/api/me/entitlement', { method: 'GET' });
   return parse(res);
 }
 
-export default { getPlans, createOrder, getOrder, getEntitlement };
+/**
+ * 单类额度余额便捷读取。
+ * @param {'car'|'wheel'|'recognize'|'bang'|'plans'} kind
+ * @returns {Promise<number|null>} 剩余次数（-1 = 不限）；无该字段或未登录返回 null
+ */
+export async function getRemaining(kind) {
+  const data = await getEntitlement();
+  const remaining = data?.entitlement?.remaining?.[kind];
+  return remaining == null ? null : Number(remaining);
+}
+
+export default { getPlans, createOrder, getOrder, getEntitlement, getRemaining };

@@ -16,6 +16,7 @@ import { PRESET_CAR_URL, HERO_CAR_URL } from '../core/presetCar.js';
 import { previewEngine, previewParamsOf, clearCarSourceCache } from './planPreview.js';
 import { currentUser, logout, authFetch } from '../auth.js';
 import { openPricingModal } from './subscribe.js';
+import { onQuotaChange, refreshQuota } from './quota.js';
 import { openLegalModal } from './legalModal.js';
 import { mountThemeToggle } from './theme.js';
 import { mountWheelWarehouse } from './wheelWarehouse.js';
@@ -948,6 +949,7 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
     }
   }
   renderAuth(u);
+  const subscribeLabel = el('span', { class: 'garage-subscribe-label' }, '订阅方案');
   const subscribeBtn = el(
     'button',
     {
@@ -957,8 +959,35 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
       onClick: () => openPricingModal(),
     },
     el('span', { class: 'garage-subscribe-icon', html: ICON_SUBSCRIBE }),
-    '订阅方案'
+    subscribeLabel
   );
+
+  /* ---- 订阅按钮上的会员身份 ----
+   * 已登录 + 订阅未过期 → 文案换成会员名（细边框区分，克制、不做发光）。
+   * 数据来自 quota.js 的权益缓存：登录 / 支付到账 / 注销都会通过 onQuotaChange 推过来。 */
+  const PLAN_MEMBER_LABEL = { hobby: '改装爱好者', pro: 'PRO 会员' };
+  const PLAN_MEMBER_TITLE = { hobby: '改装爱好者', pro: '改装工作室' };
+
+  function isMemberActive(ent) {
+    if (!currentUser() || !ent || !ent.plan || ent.plan === 'free') return false;
+    if (!ent.periodEnd) return true;
+    const end = new Date(ent.periodEnd).getTime();
+    return Number.isFinite(end) ? end > Date.now() : true;
+  }
+
+  function renderSubscribeIdentity(ent) {
+    const active = isMemberActive(ent);
+    const plan = ent?.plan;
+    subscribeLabel.textContent = active ? PLAN_MEMBER_LABEL[plan] || '会员' : '订阅方案';
+    subscribeBtn.classList.toggle('garage-subscribe-btn--member', active);
+    subscribeBtn.title = active
+      ? `${PLAN_MEMBER_TITLE[plan] || '会员'} · 查看订阅方案`
+      : '查看订阅方案';
+  }
+
+  // onQuotaChange 注册时会先用当前缓存回调一次，无需再手动渲染
+  const offEntitlement = onQuotaChange(renderSubscribeIdentity);
+  refreshQuota();
 
   // 头部：左侧只保留字标（中文名与标语已按用户要求移除），右侧 主题切换 + 订阅方案 + 登录位
   const themeSlot = el('span', { class: 'garage-theme-slot' });
@@ -1266,6 +1295,7 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
 
   function dispose() {
     disposed = true;
+    offEntitlement?.();
     preview?.dispose();
     preview = null;
     aiOrb?.dispose();
@@ -1317,6 +1347,8 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
     /** 登录态变化时刷新右上角登录位（登录 → 用户信息；登出 → 登录按钮） */
     setUser(user) {
       renderAuth(user || null);
+      // 登录态变化会连带会员权益变化：注销立即回到「订阅方案」，登录后拉一次权益
+      refreshQuota();
     },
     hide() {
       root.classList.add('hidden');
