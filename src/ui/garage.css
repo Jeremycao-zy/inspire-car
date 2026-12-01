@@ -1758,6 +1758,32 @@
   z-index: 1;
 }
 
+/* 车模背后的超大字标：安静、低对比、纯装饰。
+   关键三点——① z-index:0 必须低于 canvas 的 1，这样它在车模"背后"；
+   ② pointer-events:none 必须，否则会挡住车模的拖拽/滚轮旋转；
+   ③ letter-spacing 极大（0.28em）是这个设计的灵魂，字距撑开才有"画幅标尺"的味道。
+   preview 有 overflow:hidden，字被画幅边缘裁切是预期效果，不为了显示完整而缩字号。 */
+.garage-hero__backmark {
+  position: absolute;
+  left: 50%;
+  bottom: 6%;
+  transform: translateX(-50%);
+  z-index: 0;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: clamp(64px, 15vw, 220px);
+  font-weight: 200;
+  line-height: 1;
+  letter-spacing: 0.28em;
+  text-indent: 0.28em; /* 补偿末字后多出的字距，让整块字视觉居中 */
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.055);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* 图标条：横排居中，无胶囊无分隔线；四导航项 + 一个新建方案动作 */
 .garage-hero > .garage-nav {
   position: relative;
@@ -1982,5 +2008,12 @@ input[type='range'].garage-wheel-split__range:disabled {
   .garage-wheel-split {
     width: calc(100% - 8px);
     padding: 6px 0;
+  }
+  /* 窄屏：大字号在视口里会溢出成灾难，压一档；字距略收但保持"极宽"的观感 */
+  .garage-hero__backmark {
+    font-size: clamp(42px, 17vw, 88px);
+    letter-spacing: 0.22em;
+    text-indent: 0.22em;
+    bottom: 5%;
   }
 }

@@ -1036,12 +1036,20 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
   /* Hero：极简——只有超大 3D 车模（下方图标条在 nav 建好后 append 进来）。
    * hero 是 root 的直接子节点而非 garage 分页内，这样切到论坛/资讯时图标条仍在，
    * 同时 .garage-nav 仍是 .garage-hero 的子元素。非车库页由 --compact 收起车模。 */
+  /* 背景大字：画幅底部的超大 "INSPIRE CAR" 字标，作为 preview 的第一个子节点、
+   * z-index 低于 canvas（0 < 1），所以它在 3D 车模背后而不是压在前面。
+   * aria-hidden + pointer-events:none：纯装饰，且绝不能挡住车模的拖拽/滚轮交互。 */
+  const heroBackmark = el(
+    'span',
+    { class: 'garage-hero__backmark', 'aria-hidden': 'true' },
+    'INSPIRE CAR'
+  );
   const heroCanvas = el('div', { class: 'garage-hero__canvas' });
   const splitMount = el('div', { class: 'garage-wheel-split' });
   const hero = el(
     'section',
     { class: 'garage-hero' },
-    el('div', { class: 'garage-hero__preview' }, heroCanvas),
+    el('div', { class: 'garage-hero__preview' }, heroBackmark, heroCanvas),
     splitMount
   );
 
