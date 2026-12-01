@@ -269,6 +269,13 @@ export async function guardQuotaError(resp) {
     refreshQuota();
     return true;
   }
+  // 额度校验自身故障（DB 抖动等）：暂时性问题，既不是额度不足也不是用户操作有误，
+  // 所以不能引导去升级方案，也不要把 "服务返回 500" 这类技术文案丢给用户。
+  const httpStatus = resp && typeof resp.status === 'number' ? resp.status : 0;
+  if (code === 'QUOTA_CHECK_FAILED' || httpStatus >= 500) {
+    toast('额度服务暂时不可用，请稍后重试');
+    return true;
+  }
   return false;
 }
 
