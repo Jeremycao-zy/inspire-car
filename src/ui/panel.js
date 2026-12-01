@@ -1100,7 +1100,15 @@ export function createPanel(app, mount) {
   /* ---- 拆解部件视图（Hyper3D BANG） ----
    * 生成流水线会自动 BANG 拆解，产物按**原坐标装配回整车原位**，
    * 所以这里看到的仍是"一辆完整的车"，只是它由可拆部件组成。
-   * 给两个视图切换 + 爆炸滑杆，用来核对拆出来的部件。 */
+   * 给两个视图切换 + 爆炸滑杆，用来核对拆出来的部件。
+   *
+   * ⚠️ 2026-12 定价后所有套餐 bang 额度都是 0（BANG 单次成本 ¥1.94–3.00，
+   *    首页车轮分离已用本地几何拆分解掉同样的事，成本 ¥0）。所以这块入口整体隐藏：
+   *    留着就是一个"点了永远提示次数已用完、升级也解决不了"的死按钮。
+   *    bangModel() 与 /api/bang 路由保留，将来开放付费档位时把开关改回 true 即可恢复。
+   *    不要改成调用本地几何拆分：本地只拆「车身+四轮」，BANG 是 1–12 级语义拆分，
+   *    粒度不同，硬接会让用户拿到与预期不符的结果。 */
+  const BANG_REMOTE_ENTRY_ENABLED = false;
   const bangStatus = el('div', { class: 'ctl-hint' }, '尚未拆解');
   const bangExplodeVal = el('span', { class: 'ctl-value' }, '0%');
   const bangExplode = el('input', {
@@ -1171,9 +1179,11 @@ export function createPanel(app, mount) {
     else if (pool === -1 || (pool || 0) > 0) bangRetryBtn.textContent = '重新拆解（消耗 1 次加油包额度）';
     else bangRetryBtn.textContent = '重新拆解（消耗 1 次额度）';
   }
-  syncBangEntry();
-  // 权益变化（登录 / 支付到账 / 生成消耗）时同步按钮可用态
-  onQuotaChange(syncBangEntry);
+  if (BANG_REMOTE_ENTRY_ENABLED) {
+    syncBangEntry();
+    // 权益变化（登录 / 支付到账 / 生成消耗）时同步按钮可用态
+    onQuotaChange(syncBangEntry);
+  }
 
   const bangBox = el(
     'div',
@@ -1255,7 +1265,8 @@ export function createPanel(app, mount) {
     )
   );
   tabBodies.body.appendChild(section('车身朝向', orientBox));
-  tabBodies.body.appendChild(section('拆解部件（Hyper3D BANG）', bangBox));
+  // 远程 BANG 入口整体隐藏（含分组标题），避免留一个永远不可用的按钮或空标题
+  if (BANG_REMOTE_ENTRY_ENABLED) tabBodies.body.appendChild(section('拆解部件（Hyper3D BANG）', bangBox));
   tabBodies.body.appendChild(section('车型数据', vehicleBox));
   tabBodies.body.appendChild(section('悬挂高度（分轴/分角）', suspensionBox));
   tabBodies.body.appendChild(collapsible('精细修正（相对偏移）', fineBox));

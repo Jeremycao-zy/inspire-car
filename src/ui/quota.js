@@ -113,9 +113,11 @@ export function remainingText(kind) {
   if (remaining == null) return '';
   const total = cache.quota?.[kind];
   if (remaining === -1 || total === -1) return '不限次';
-  // total=0 = 当前套餐根本不含这项（如免费版不含轮毂生成、所有档位暂不含 BANG 拆解）。
-  // 不能显示「本月剩余 0 次」——用户会误以为额度用完了，其实是要升级/换方案。
-  if (total === 0) return '当前方案不含此额度';
+  // total=0 = 这个套餐本身就不含该项（如免费版轮毂、所有档位 BANG）。
+  // 不能显示「本月剩余 0 次」或「0/0」——用户会误以为是额度用完了/页面出 bug。
+  if (total === 0) return cache.plan === 'free' ? '免费版不含此额度' : '当前方案不含此额度';
+  // 有额度但已经用光：这里的「已用完」才是真的可以靠升级/加油包解决
+  if (remaining === 0) return '本月已用完';
   if (total > 0) return `本月剩余 ${remaining}/${total} 次`;
   return `本月剩余 ${remaining} 次`;
 }
