@@ -117,6 +117,19 @@ export function remainingText(kind) {
   return `本月剩余 ${remaining} 次`;
 }
 
+/**
+ * 加油包通用池文案（可选键 remaining.generation）。
+ * 通用池在该功能桶用尽后自动抵扣，任意生成功能（含 BANG 拆解）都能用。
+ * @returns {string} 没有加油包额度时返回空字符串 → UI 不显示
+ */
+export function poolText() {
+  if (!cache) return '';
+  const pool = cache.remaining?.generation;
+  if (pool == null || pool === 0) return '';
+  if (pool === -1) return '加油包不限次';
+  return `加油包剩余 ${pool} 次（可抵扣任意功能）`;
+}
+
 /* ------------------------- 轻量 toast ------------------------- */
 
 function toast(message) {
@@ -136,24 +149,18 @@ function toast(message) {
 let activeOverlay = null;
 
 /**
- * 额度用尽的轻量提示层（不是定价弹窗）。
+ * 通用轻量提示层（不是定价弹窗）。
  * 主按钮「升级方案」→ 打开订阅弹窗；次按钮「知道了」→ 关闭。
- * @param {{kind?:string, message?:string}} o
  */
-export function showQuotaExceeded({ kind = 'car', message } = {}) {
+function showLimitCard({ eyebrow = '额度提醒', title, desc }) {
   if (activeOverlay) return;
-  const label = KIND_LABEL[kind] || '生成';
 
   const card = el(
     'div',
-    { class: 'quota-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': '额度已用完' },
-    el('div', { class: 'quota-card__eyebrow' }, '额度提醒'),
-    el('h3', { class: 'quota-card__title' }, `本月${label}次数已用完`),
-    el(
-      'p',
-      { class: 'quota-card__desc' },
-      message || '订阅专业方案可获得更多生成次数，也可以购买加油包单独补充。'
-    ),
+    { class: 'quota-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    el('div', { class: 'quota-card__eyebrow' }, eyebrow),
+    el('h3', { class: 'quota-card__title' }, title),
+    el('p', { class: 'quota-card__desc' }, desc),
     el(
       'div',
       { class: 'quota-card__actions' },
@@ -194,6 +201,38 @@ export function showQuotaExceeded({ kind = 'car', message } = {}) {
   document.addEventListener('keydown', onKey);
   document.body.appendChild(overlay);
   requestAnimationFrame(() => overlay.classList.add('on'));
+}
+
+/**
+ * 生成额度用尽。
+ * @param {{kind?:string, message?:string}} o
+ */
+export function showQuotaExceeded({ kind = 'car', message } = {}) {
+  const label = KIND_LABEL[kind] || '生成';
+  showLimitCard({
+    eyebrow: '额度提醒',
+    title: `本月${label}次数已用完`,
+    desc: message || '订阅专业方案可获得更多生成次数，也可以购买加油包单独补充。',
+  });
+}
+
+/**
+ * 保存方案数量超限（后端 PLAN_LIMIT_REACHED）。
+ * 用户以为方案已同步云端、换设备却消失，所以这条必须让用户看见。
+ * @param {{limit?:number, used?:number, plan?:string, message?:string}} o
+ */
+export function showPlanLimitReached({ limit, used, plan, message } = {}) {
+  const PLAN_LABEL = { free: '免费版', hobby: '改装爱好者', pro: '改装工作室' };
+  const planName = PLAN_LABEL[plan] || '当前方案';
+  const quotaHint =
+    Number(limit) > 0 ? `${planName}最多保存 ${limit} 个方案` : `${planName}的方案数量已达上限`;
+  showLimitCard({
+    eyebrow: '方案上限',
+    title: '方案数量已达上限',
+    desc:
+      message ||
+      `${quotaHint}（已保存 ${used ?? limit ?? 1} 个）。删除旧方案，或升级订阅后可保存更多。`,
+  });
 }
 
 /* ------------------------- 错误识别 ------------------------- */
@@ -240,4 +279,13 @@ window.addEventListener('auth:change', () => {
   refreshQuota();
 });
 
-export default { showQuotaExceeded, guardQuotaError, refreshQuota, remainingText, onQuotaChange, getCachedEntitlement };
+export default {
+  showQuotaExceeded,
+  showPlanLimitReached,
+  guardQuotaError,
+  refreshQuota,
+  remainingText,
+  poolText,
+  onQuotaChange,
+  getCachedEntitlement,
+};

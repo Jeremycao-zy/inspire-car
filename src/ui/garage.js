@@ -16,7 +16,7 @@ import { PRESET_CAR_URL, HERO_CAR_URL } from '../core/presetCar.js';
 import { previewEngine, previewParamsOf, clearCarSourceCache } from './planPreview.js';
 import { currentUser, logout, authFetch } from '../auth.js';
 import { openPricingModal } from './subscribe.js';
-import { onQuotaChange, refreshQuota } from './quota.js';
+import { onQuotaChange, refreshQuota, showPlanLimitReached } from './quota.js';
 import { openLegalModal } from './legalModal.js';
 import { mountThemeToggle } from './theme.js';
 import { mountWheelWarehouse } from './wheelWarehouse.js';
@@ -159,16 +159,31 @@ function mergePlans(local, remote) {
   return [...map.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
-/** 登录态下把单个方案推送到服务端（best-effort，失败不阻塞本地） */
+/**
+ * 登录态下把单个方案推送到服务端（best-effort，失败不阻塞本地）。
+ *
+ * 例外：新建方案超过套餐上限（PLAN_LIMIT_REACHED）必须让用户看见——否则用户以为
+ * 已同步云端，换设备后方案凭空消失。其余错误（离线 / 网络抖动）仍静默，避免刷屏。
+ */
 async function pushPlanToServer(plan) {
   const u = currentUser();
   if (!u?.id || !plan?.id) return;
   try {
-    await authFetch('/api/plans', {
+    const res = await authFetch('/api/plans', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(plan),
     });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    if (data?.error === 'PLAN_LIMIT_REACHED') {
+      showPlanLimitReached({
+        limit: data.limit,
+        used: data.used,
+        plan: data.plan,
+        message: data.message,
+      });
+    }
   } catch (e) {
     /* 离线/失败：本地已保存，下次进入会再次尝试同步 */
   }
@@ -969,7 +984,8 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
   const PLAN_MEMBER_TITLE = { hobby: '改装爱好者', pro: '改装工作室' };
 
   function isMemberActive(ent) {
-    if (!currentUser() || !ent || !ent.plan || ent.plan === 'free') return false;
+    // 只认 hobby / pro 两种订阅方案；free 与加油包 id（历史脏数据）一律不算会员
+    if (!currentUser() || !ent || !PLAN_MEMBER_LABEL[ent.plan]) return false;
     if (!ent.periodEnd) return true;
     const end = new Date(ent.periodEnd).getTime();
     return Number.isFinite(end) ? end > Date.now() : true;

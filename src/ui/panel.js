@@ -18,7 +18,7 @@ import { createClearanceReport } from './clearanceReport.js';
 import { renderMyWheels } from './myWheels.js';
 import { buildWheelStudio } from './wheelStudio.js';
 import { mountThemeToggle } from './theme.js';
-import { onQuotaChange, refreshQuota, remainingText } from './quota.js';
+import { onQuotaChange, refreshQuota, remainingText, poolText } from './quota.js';
 import {
   fenderStatus,
   groundClearanceStatus,
@@ -198,11 +198,13 @@ function makeUploader({ title, hint, onFiles, recognition = true, guide = null }
   const status = el('div', { class: 'upload-status' }, hint);
   // 会员剩余次数（登录后由 quota.js 填；未登录 / 接口不可用时保持空 → CSS 不占位）。
   // 可能出现在多个位置（上传区 / 轮毂工坊侧栏卡），由 setQuota 统一写。
-  const quotaNodes = [];
+  // 第二行是加油包通用池（remaining.generation 为可选键，没有就不显示）。
+  const quotaSlots = [];
   function makeQuotaLine() {
-    const node = el('div', { class: 'quota-hint' }, '');
-    quotaNodes.push(node);
-    return node;
+    const main = el('div', { class: 'quota-hint' }, '');
+    const pool = el('div', { class: 'quota-hint quota-hint--pool' }, '');
+    quotaSlots.push({ main, pool });
+    return el('div', { class: 'quota-lines' }, main, pool);
   }
   // 失败后的恢复操作（继续等待 / 重试 / 换票后重试 / 改用演示模型）
   const actions = el('div', { class: 'upload-actions' });
@@ -378,9 +380,16 @@ function makeUploader({ title, hint, onFiles, recognition = true, guide = null }
       bar.style.display = p > 0 && p < 1 ? 'block' : 'none';
       bar.firstChild.style.width = `${Math.round(p * 100)}%`;
     },
-    /** 会员剩余次数小字；传空串即隐藏（同一上传区的多个位置一起更新） */
-    setQuota(text) {
-      for (const node of quotaNodes) node.textContent = text || '';
+    /**
+     * 会员剩余次数小字；传空串即隐藏（同一上传区的多个位置一起更新）。
+     * @param {string} text 本月剩余 x/y 次 | 不限次 | ''
+     * @param {string=} pool 加油包通用剩余（可选，空则隐藏第二行）
+     */
+    setQuota(text, pool) {
+      for (const slot of quotaSlots) {
+        slot.main.textContent = text || '';
+        slot.pool.textContent = pool || '';
+      }
     },
     setThumbs(files) {
       // 回收上一轮的 blob URL（原实现只管创建、从不 revoke，会越积越多）
@@ -625,8 +634,9 @@ export function createPanel(app, mount) {
   /* ---- 会员剩余次数：登录后拉一次权益，之后随权益变化（支付到账 / 登录登出）自动刷新 ----
    * 未登录或接口不可用时不显示，保持原有上传区外观。 */
   onQuotaChange(() => {
-    carUpload.setQuota(remainingText('car'));
-    wheelUpload.setQuota(remainingText('wheel'));
+    const pool = poolText();
+    carUpload.setQuota(remainingText('car'), pool);
+    wheelUpload.setQuota(remainingText('wheel'), pool);
   });
   refreshQuota();
 

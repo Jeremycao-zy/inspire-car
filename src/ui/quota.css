@@ -88,15 +88,24 @@
 }
 
 /* 生成入口下方的剩余次数小字 */
+.quota-lines {
+  margin-top: 8px;
+}
 .quota-hint {
-  margin-top: 6px;
+  margin: 0;
   font-size: 11.5px;
-  line-height: 1.4;
+  line-height: 1.55;
   letter-spacing: 0.01em;
   color: var(--text-faint, #6b7390);
 }
 .quota-hint:empty {
   display: none;
+}
+/* 加油包通用池：可抵扣任意功能，用强调色区分但不抢主数值 */
+.quota-hint--pool {
+  margin-top: 5px;
+  font-size: 11px;
+  color: color-mix(in srgb, var(--neon-cyan, var(--accent, #00f0ff)) 60%, var(--text-faint, #6b7390));
 }
 
 /* 轻提示 */
