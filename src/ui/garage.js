@@ -209,6 +209,15 @@ const KNOWN_WHEEL_CENTERS = [
   [-0.375, 0.145, 0.512],
   [0.375, 0.145, 0.512],
 ];
+/* 轮心椭球半径。x = 轮轴方向的半厚，y/z = 轮胎在竖直/车长方向的半径。
+ * 保持轮胎全半径（0.155/0.170）以完整切下轮胎圆盘；翼子板误分不靠缩小半径解决
+ * （那会连胎面一起削掉，见 0700f39 回归），而在下方用一条精准规则排除。
+ *
+ * 翼子板判据的依据（离线逐三角形实测，非猜测）：把 dy>=0.12 的三角形按轮轴
+ * 方向 dx 分开统计，100% 落在 dx<0（轮心内侧一片局部弧面），dx>0 一个都没有；
+ * 真正的轮胎胎冠是绕 X 轴的圆柱面，必然在 dx 正负两侧对称分布。故 dy>=0.115
+ * 的这一整片是车身翼子板，不是轮胎，分离时必须留在车身。 */
+const FENDER_DY_MAX = 0.115; // 相对轮心：高于此高度的归车身（翼子板），低于此的才是轮胎
 const KNOWN_WHEEL_RADII = { x: 0.095, y: 0.155, z: 0.170 };
 
 function splitWeldedWheels(mesh) {
@@ -302,7 +311,13 @@ function splitWeldedWheels(mesh) {
         best = k;
       }
     }
-    if (bestDist < 1) partOfTri[t] = best + 1;
+    if (bestDist >= 1) continue;
+    // 轮拱上方的白色翼子板弧面：几何上嵌在椭球内、且与胎冠同色域，只靠距离无法排除。
+    // 实测 dy>=0.115 的三角形全部是 dx<0 的局部车身面板（真胎冠应对称分布正负 dx），
+    // 强制留在车身（partOfTri=0），100% 时才不会随轮飞走在车身留黑缺口。
+    const dyRel = y - centers[best].y;
+    if (dyRel > FENDER_DY_MAX) continue;
+    partOfTri[t] = best + 1;
   }
 
   const triCounts = [0, 0, 0, 0, 0];
