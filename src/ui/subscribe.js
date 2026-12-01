@@ -32,8 +32,9 @@ function featuresFor(quota) {
     `车型识别：${monthly(q.recognize)}`,
     '本地调参（轮毂 / 车漆 / 姿态）：不限次',
     `保存方案：${q.plans === -1 ? '无限' : q.plans ? `最多 ${q.plans} 个` : '—'}`,
-    // 部件拆解走本地几何拆分，不占 AI 额度，所以不写成灰掉的"不可用"
-    q.bang > 0 ? `AI 部件拆解：${monthly(q.bang)}` : '部件拆解：本地几何拆分（不占额度）',
+    // 拆解由生成流水线自动完成（autoBang），不需要用户手动操作，也不计额外额度。
+    // 注意：不要写成"本地几何拆分"——首页那套只服务预览动画，不提供装配轮位。
+    q.bang > 0 ? `AI 部件拆解：${monthly(q.bang)}` : '部件拆解：生成时自动完成（不占额度）',
   ];
 }
 
@@ -96,9 +97,9 @@ const FALLBACK_EXTRAS = [
 ];
 
 const EXTRAS = [
-  '整车 / 轮毂 AI 生成每次都有真实成本，额度用完后可购买加油包，通用抵扣任意生成功能。',
+  '整车 / 轮毂 AI 生成每次都有真实成本，额度用完后可购买加油包；加油包次数只用于这两类生成，不用于部件拆解。',
   '车型识别、本地调参（轮毂 / 车漆 / 姿态 / 视角）不限次数，不消耗额度。',
-  '部件拆解走本地几何拆分，不占用 AI 额度；价格按生成成本与服务器开销测算，可能随成本调整。',
+  '部件拆解由生成流水线自动完成，无需手动操作，也不消耗生成额度；价格按生成成本与服务器开销测算，可能随成本调整。',
 ];
 
 const POLL_INTERVAL_MS = 2000;
@@ -308,7 +309,7 @@ function renderProducts(state) {
     el(
       'div',
       { class: 'pricing-extras' },
-      el('div', { class: 'pricing-extras__title' }, '额度加油包'),
+      el('div', { class: 'pricing-extras__title' }, '额度加油包（整车 / 轮毂生成）'),
       el('div', { class: 'pricing-extras__list' }, ...extraButtons)
     )
   );

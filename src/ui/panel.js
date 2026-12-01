@@ -1102,12 +1102,18 @@ export function createPanel(app, mount) {
    * 所以这里看到的仍是"一辆完整的车"，只是它由可拆部件组成。
    * 给两个视图切换 + 爆炸滑杆，用来核对拆出来的部件。
    *
-   * ⚠️ 2026-12 定价后所有套餐 bang 额度都是 0（BANG 单次成本 ¥1.94–3.00，
-   *    首页车轮分离已用本地几何拆分解掉同样的事，成本 ¥0）。所以这块入口整体隐藏：
-   *    留着就是一个"点了永远提示次数已用完、升级也解决不了"的死按钮。
+   * ⚠️ 2026-12 定价后所有套餐 bang 额度都是 0（BANG 单次成本 ¥1.94–3.00）。
+   *    生成流水线会自动 BANG 拆解（autoBang 默认开启），产物已按原坐标装配回原位，
+   *    用户不需要手动重新拆解 —— 这块入口整体隐藏，避免留下"点了永远提示次数已用完、
+   *    升级也解决不了"的死按钮。
    *    bangModel() 与 /api/bang 路由保留，将来开放付费档位时把开关改回 true 即可恢复。
-   *    不要改成调用本地几何拆分：本地只拆「车身+四轮」，BANG 是 1–12 级语义拆分，
-   *    粒度不同，硬接会让用户拿到与预期不符的结果。 */
+   *
+   *    注意：不要试图用本地几何拆分替代 BANG。首页的车轮分离（splitWeldedWheels）
+   *    只覆盖首页预览动画，不提供装配轮位；它的 KNOWN_WHEEL_CENTERS 是
+   *    base-high-shaded.glb 这一个模型的硬编码实测值。新生成的车模是单一焊接 mesh
+   *    （全部 GLB 均为 meshes=1 / nodes=1），本地无法得到轮心；
+   *    而轮位的绝对轴坐标（axleXFront/axleXRear）只能由 BANG 实测提供，
+   *    去掉会让轮位偏 11–98mm（见 src/tuning/chassis.js:157-162 的实测记录）。 */
   const BANG_REMOTE_ENTRY_ENABLED = false;
   const bangStatus = el('div', { class: 'ctl-hint' }, '尚未拆解');
   const bangExplodeVal = el('span', { class: 'ctl-value' }, '0%');
