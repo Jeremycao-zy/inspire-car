@@ -19,6 +19,7 @@
 import { authFetch, isLoggedIn, currentUser } from '../auth.js';
 import { showAuthOverlay } from './auth.js';
 import { shrinkImage } from '../api/generate.js';
+import { openImageLightbox } from './imageLightbox.js';
 
 /* ----------------------------- DOM 小工具 ----------------------------- */
 
@@ -468,69 +469,129 @@ function createCommunityView({ mount, view } = {}) {
 
   function renderTopicDetail(topic) {
     const me = currentUser();
-    const back = el('button', { class: 'cm-back', onclick: backToList }, '← 返回列表');
-    const headChildren = [
-      el('div', { class: 'cm-detail__title' }, topic.title || '(无标题)'),
+    const isOwner = me && String(me.id) === String(topic.uid);
+
+    /* ---------- 顶部：返回 + 分类 ---------- */
+    const back = el('button', { class: 'cm-back', type: 'button', onclick: backToList }, '返回列表');
+
+    /* ---------- 文章头：标题 + 作者行 ---------- */
+    const titleEl = el('h1', { class: 'cm-detail__title' }, topic.title || '(无标题)');
+
+    const authorName = topic.username || '匿名';
+    const avatar = el(
+      'span',
+      { class: 'cm-author__avatar', 'aria-hidden': 'true' },
+      (authorName.trim()[0] || '?').toUpperCase()
+    );
+    const authorLine = el(
+      'div',
+      { class: 'cm-author' },
+      avatar,
       el(
         'div',
-        { class: 'cm-topic__meta' },
-        el('span', { class: `cm-tag cm-tag--${topic.category}` }, forumCatLabel(topic.category)),
-        el('span', { class: 'cm-meta__author' }, `@${topic.username || '匿名'}`),
-        el('span', { class: 'cm-meta__time' }, relativeTime(topic.createdAt))
-      ),
-    ];
-    if (me && String(me.id) === String(topic.uid)) {
-      headChildren.push(
+        { class: 'cm-author__text' },
+        el('span', { class: 'cm-author__name' }, `@${authorName}`),
         el(
+          'span',
+          { class: 'cm-author__sub' },
+          el('span', { class: 'cm-tag' }, forumCatLabel(topic.category)),
+          el('span', { class: 'cm-author__dot', 'aria-hidden': 'true' }, '·'),
+          el('span', {}, relativeTime(topic.createdAt))
+        )
+      ),
+      isOwner
+        ? el(
+            'button',
+            {
+              class: 'cm-detail__del',
+              type: 'button',
+              title: '删除我的帖子',
+              onclick: () => deleteOwnTopic(topic.id, true),
+            },
+            '删除'
+          )
+        : null
+    );
+
+    /* ---------- 媒体：单图大图 / 多图网格，全部可点击放大 ---------- */
+    const media = Array.isArray(topic.media) ? topic.media : [];
+    const imageUrls = media.filter((m) => m.type !== 'video').map((m) => m.url);
+    let mediaBox = null;
+    if (media.length) {
+      const grid = el('div', {
+        class: `cm-detail__media cm-detail__media--${media.length === 1 ? 'single' : 'grid'}`,
+      });
+      media.forEach((m) => {
+        if (m.type === 'video') {
+          grid.appendChild(
+            el('video', { class: 'cm-detail__video', src: m.url, controls: true, playsinline: '' })
+          );
+          return;
+        }
+        const idx = imageUrls.indexOf(m.url);
+        const btn = el(
           'button',
           {
-            class: 'cm-detail__del',
+            class: 'cm-detail__figure',
             type: 'button',
-            title: '删除我的帖子',
-            onclick: () => deleteOwnTopic(topic.id, true),
+            'aria-label': '查看大图',
+            onclick: () => openImageLightbox({ urls: imageUrls, index: Math.max(0, idx), alt: topic.title || '贴文图片' }),
           },
-          '删除帖子'
-        )
-      );
-    }
-    const head = el('div', { class: 'cm-detail__head' }, ...headChildren);
-    const body = el('div', { class: 'cm-detail__body' }, topic.body || '');
-
-    /* 定位信息（仅省级 / 国级，保护隐私：服务器从不收到精确坐标） */
-    let locBox = null;
-    const locText = locationLabel(topic.location);
-    if (locText) {
-      locBox = el('div', { class: 'cm-detail__loc' }, locText);
-    }
-    /* 媒体九宫格：图片 + 视频（video 带控件，移动端可播放） */
-    let mediaBox = null;
-    const media = Array.isArray(topic.media) ? topic.media : [];
-    if (media.length) {
-      const grid = el('div', { class: 'cm-detail__media' });
-      media.forEach((m) => {
-        grid.appendChild(
-          m.type === 'video'
-            ? el('video', { class: 'cm-detail__video', src: m.url, controls: true, playsinline: '' })
-            : el('img', { class: 'cm-detail__img', src: m.url, alt: '', loading: 'lazy' })
+          el('img', { class: 'cm-detail__img', src: m.url, alt: '', loading: 'lazy' })
         );
+        grid.appendChild(btn);
       });
       mediaBox = grid;
     }
 
+    /* ---------- 正文 ---------- */
+    const body = topic.body ? el('div', { class: 'cm-detail__body' }, topic.body) : null;
+
+    /* ---------- 侧栏信息卡：分类 / 时间 / 定位 / 回复数 ---------- */
+    const locText = locationLabel(topic.location);
+    const replyCount = topic.replies ? topic.replies.length : 0;
+    const facts = el('div', { class: 'cm-facts' });
+    function addFact(label, value) {
+      if (!value) return;
+      facts.appendChild(
+        el(
+          'div',
+          { class: 'cm-facts__row' },
+          el('span', { class: 'cm-facts__label' }, label),
+          el('span', { class: 'cm-facts__value' }, value)
+        )
+      );
+    }
+    addFact('分类', forumCatLabel(topic.category));
+    addFact('发布', `${relativeTime(topic.createdAt)} · ${formatHM(topic.createdAt)}`);
+    addFact('定位', locText);
+    addFact('回复', `${replyCount} 条`);
+
+    const aside = el(
+      'aside',
+      { class: 'cm-detail__aside' },
+      el('div', { class: 'cm-facts__title' }, '帖子信息'),
+      facts
+    );
+
+    /* ---------- 回复区 ---------- */
     const repliesTitle = el(
       'div',
       { class: 'cm-replies__title' },
-      `回复（${topic.replies ? topic.replies.length : 0}）`
+      el('span', {}, '回复'),
+      el('span', { class: 'cm-replies__count' }, String(replyCount))
     );
     const repliesBox = el('div', { class: 'cm-replies' });
     const replies = topic.replies || [];
     if (!replies.length) {
-      repliesBox.appendChild(el('div', { class: 'cm-empty cm-empty--sm' }, '还没有回复，来抢沙发'));
+      repliesBox.appendChild(
+        el('div', { class: 'cm-empty cm-empty--sm' }, '还没有回复，来说第一句')
+      );
     } else {
       for (const r of replies) {
-        const item = el('div', { class: 'cm-reply' });
+        const rName = r.username || '匿名';
         const metaChildren = [
-          el('span', { class: 'cm-meta__author' }, `@${r.username || '匿名'}`),
+          el('span', { class: 'cm-author__name' }, `@${rName}`),
           el('span', { class: 'cm-meta__time' }, relativeTime(r.createdAt)),
         ];
         const rLoc = locationLabel(r.location);
@@ -552,25 +613,56 @@ function createCommunityView({ mount, view } = {}) {
             )
           );
         }
-        item.appendChild(el('div', { class: 'cm-reply__meta' }, ...metaChildren));
-        item.appendChild(el('div', { class: 'cm-reply__body' }, r.body || ''));
-        repliesBox.appendChild(item);
+        const replyItem = el(
+          'div',
+          { class: 'cm-reply' },
+          el(
+            'span',
+            { class: 'cm-author__avatar cm-author__avatar--sm', 'aria-hidden': 'true' },
+            (rName.trim()[0] || '?').toUpperCase()
+          ),
+          el(
+            'div',
+            { class: 'cm-reply__main' },
+            el('div', { class: 'cm-reply__meta' }, ...metaChildren),
+            el('div', { class: 'cm-reply__body' }, r.body || '')
+          )
+        );
+        repliesBox.appendChild(replyItem);
       }
     }
 
-    /* 评论框 */
+    /* ---------- 评论框：一体化卡片（输入 + 底部操作条） ---------- */
     const ta = el('textarea', {
       class: 'cm-textarea',
-      placeholder: isLoggedIn() ? '写下你的评论…' : '写下你的评论…（登录后发表）',
+      placeholder: isLoggedIn() ? '写下你的评论…' : '登录后参与讨论',
       rows: '3',
     });
     const err = el('div', { class: 'cm-comment__err' });
-    const sendBtn = el('button', { class: 'cm-btn-primary' }, '发表评论');
+    const sendBtn = el('button', { class: 'cm-btn-primary cm-comment__send', type: 'button' }, '发表评论');
     sendBtn.addEventListener('click', () => submitReply(topic, ta, err));
-    const commentBox = el('div', { class: 'cm-comment' }, ta, err, sendBtn);
+    const commentBox = el(
+      'div',
+      { class: 'cm-comment' },
+      el('div', { class: 'cm-comment__title' }, '参与讨论'),
+      el('div', { class: 'cm-comment__box' }, ta, el('div', { class: 'cm-comment__bar' }, err, sendBtn))
+    );
 
+    /* ---------- 组装 ---------- */
+    const main = el(
+      'div',
+      { class: 'cm-detail__main' },
+      el('header', { class: 'cm-detail__header' }, titleEl, authorLine),
+      mediaBox,
+      body,
+      el('section', { class: 'cm-detail__replies' }, repliesTitle, repliesBox),
+      commentBox
+    );
+
+    /* 「返回列表」属于页面级导航，横跨整行放在两栏之上，
+     * 这样右侧信息卡才能和文章标题顶部对齐（否则会与返回按钮对齐显得错位）。 */
     forumDetailEl.appendChild(
-      el('div', { class: 'cm-detail__inner' }, back, head, locBox, mediaBox, body, repliesTitle, repliesBox, commentBox)
+      el('div', { class: 'cm-detail__shell' }, back, el('div', { class: 'cm-detail__inner' }, main, aside))
     );
   }
 

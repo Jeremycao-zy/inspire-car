@@ -1,0 +1,125 @@
+/* imageLightbox.css — 论坛贴文图片全屏查看器
+ *
+ * 视觉：近黑遮罩（不做纯黑，保留一点透气）+ 大图居中 + 极简线框按钮。
+ * 深色/浅色主题共用一套深遮罩——看图时压暗背景本身就符合"专注"意图，
+ * 不需要跟随浅色主题反白（反白会让图片显得脏）。
+ */
+
+.img-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 4vw, 56px);
+  background: rgba(6, 6, 8, 0.94);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 200ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.img-lightbox.is-open {
+  opacity: 1;
+}
+
+.img-lightbox__img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 4px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.66);
+  user-select: none;
+  -webkit-user-drag: none;
+  transform: scale(0.985);
+  transition: transform 200ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.img-lightbox.is-open .img-lightbox__img {
+  transform: scale(1);
+}
+/* 切换图片时的极短淡入，避免硬切 */
+.img-lightbox__img.is-swap {
+  animation: imgLbSwap 180ms ease-out;
+}
+@keyframes imgLbSwap {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
+/* 关闭 / 左右切换按钮：统一的细线圆钮，hover 才提亮 */
+.img-lightbox__close,
+.img-lightbox__nav {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.82);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.img-lightbox__close:hover,
+.img-lightbox__nav:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #fff;
+}
+.img-lightbox__close:focus-visible,
+.img-lightbox__nav:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.7);
+  outline-offset: 2px;
+}
+
+.img-lightbox__close {
+  top: clamp(12px, 2.4vw, 22px);
+  right: clamp(12px, 2.4vw, 22px);
+}
+
+.img-lightbox__nav {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.img-lightbox__nav--prev { left: clamp(8px, 2vw, 24px); }
+.img-lightbox__nav--next { right: clamp(8px, 2vw, 24px); }
+
+/* 多图计数：底部居中的小胶囊 */
+.img-lightbox__counter {
+  position: absolute;
+  bottom: clamp(14px, 3vw, 28px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 13px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+/* 窄屏：按钮缩小，避免压住图片 */
+@media (max-width: 560px) {
+  .img-lightbox__close,
+  .img-lightbox__nav {
+    width: 38px;
+    height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .img-lightbox,
+  .img-lightbox__img {
+    transition: none;
+  }
+  .img-lightbox__img.is-swap {
+    animation: none;
+  }
+}
