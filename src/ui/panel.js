@@ -10,6 +10,9 @@
  *         选「4轮」时一次改两根轴，选单轴时只改那一根。
  */
 
+import wheelGuideFront from '../assets/wheel-guide-front.webp';
+import wheelGuideSide from '../assets/wheel-guide-side.webp';
+import wheelGuide45 from '../assets/wheel-guide-45.webp';
 import { ET_REF } from '../tuning/wheelRig.js';
 import { createColorWheel } from './colorWheel.js';
 import { createSpecPicker } from './sizePicker.js';
@@ -627,12 +630,11 @@ export function createPanel(app, mount) {
     // 拍摄引导：方案 C 单图轮播——角度胶囊切换 + 单张大示意图（与车身引导解耦，只有轮毂示意图）
     guide: {
       // 按顺序对应三次拍摄；拍完一张自动切到下一个角度
-      // 用工程制图（SVG）当示意图：原素材是贴边裁切的白底产品照，轮辋上沿被切掉；
-      // 制图版完整不裁切、与工坊台的工程语言一致，且矢量任意尺寸都清晰
+      // 同款银色 3D 五辐轮毂的三个视角（透明底 WebP），与空状态 3D 图标视觉一致
       items: [
-        { label: '正面', code: 'FRONT', img: '/guides/wheel-front-schematic.svg', desc: '镜头正对辐条面，轮毂居中占满画面' },
-        { label: '侧面', code: 'PROFILE', img: '/guides/wheel-side-schematic.svg', desc: '拍轮毂桶身侧面，展现轮辋深度' },
-        { label: '斜 45°', code: '3/4 VIEW', img: '/guides/wheel-45-schematic.svg', desc: '斜 45° 同时拍到辐条与桶身' },
+        { label: '正面', code: 'FRONT', img: wheelGuideFront, desc: '镜头正对辐条面，轮毂居中占满画面' },
+        { label: '侧面', code: 'PROFILE', img: wheelGuideSide, desc: '拍轮毂桶身侧面，展现轮辋深度' },
+        { label: '斜 45°', code: '3/4 VIEW', img: wheelGuide45, desc: '斜 45° 同时拍到辐条与桶身' },
       ],
     },
     onFiles: (files) => app.generateWheel(files),

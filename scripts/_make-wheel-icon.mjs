@@ -12,10 +12,11 @@ import sharp from 'sharp';
 import fs from 'node:fs';
 
 const SRC = process.argv[2];
-if (!SRC || !fs.existsSync(SRC)) throw new Error('用法: node _make-wheel-icon.mjs <白底轮毂图.png>');
+if (!SRC || !fs.existsSync(SRC)) throw new Error('用法: node _make-wheel-icon.mjs <白底轮毂图.png> [输出basename]');
 
-const OUT_PNG = 'src/assets/wheel-rim-3d.png';
-const OUT_WEBP = 'src/assets/wheel-rim-3d.webp';
+const BASENAME = process.argv[3] || 'wheel-rim-3d';
+const OUT_PNG = `src/assets/${BASENAME}.png`;
+const OUT_WEBP = `src/assets/${BASENAME}.webp`;
 const CANVAS = 512;
 const BG = [255, 255, 255];
 const LO = 6, HI = 26;            // 到白色的色差阈值（配合 flood fill + unpremultiply）

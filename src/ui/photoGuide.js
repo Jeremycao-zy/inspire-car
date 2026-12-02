@@ -13,6 +13,9 @@ import { generateModel, GenerateError } from '../api/generate.js';
 import { refreshQuota } from './quota.js';
 import logoWordmarkUrl from '../assets/logo-wordmark-white.png';
 import logoGlyphUrl from '../assets/logo-glyph-white.png';
+import wheelGuideFront from '../assets/wheel-guide-front.webp';
+import wheelGuideSide from '../assets/wheel-guide-side.webp';
+import wheelGuide45 from '../assets/wheel-guide-45.webp';
 import { loading3D } from './loading3d.js';
 import { createGuideCar } from './guideCar.js';
 import './photoGuide.css';
@@ -96,29 +99,29 @@ const CAR_ANGLES = [
 ];
 
 /** 轮毂 3 个拍摄角度：正面 → 侧面 → 斜 45°。
- * 示意图用工程制图 SVG（与工作台「轮毂拍摄工坊」同一套素材）：
- * 完整不裁切、深色底、与轮毂工坊的工程视觉语言一致。 */
+ * 示意图为同款银色 3D 五辐轮毂的三个视角（透明底 WebP），
+ * 与空状态 3D 轮毂图标同一视觉语言；深色取景框内以 object-fit:contain 居中呈现。 */
 const WHEEL_ANGLES = [
   {
     id: 'front',
     code: 'FRONT',
     title: '正面',
     desc: '镜头正对辐条面，轮毂居中占满画面，拍清辐条与中心孔。',
-    img: '/guides/wheel-front-schematic.svg',
+    img: wheelGuideFront,
   },
   {
     id: 'side',
     code: 'PROFILE',
     title: '侧面',
     desc: '拍轮毂桶身侧面，展现轮辋深度与螺栓孔位。',
-    img: '/guides/wheel-side-schematic.svg',
+    img: wheelGuideSide,
   },
   {
     id: 'threeQuarter',
     code: '3/4 VIEW',
     title: '斜 45°',
     desc: '斜 45° 同时拍到辐条面与桶身，立体关系最完整。',
-    img: '/guides/wheel-45-schematic.svg',
+    img: wheelGuide45,
   },
 ];
 
