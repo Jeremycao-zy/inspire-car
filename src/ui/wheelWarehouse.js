@@ -15,6 +15,8 @@
 import './wheelWarehouse.css';
 import { listWheels, removeWheel } from '../api/wheels.js';
 import { createWheelHolo } from './wheelHolo.js';
+import wheelRim3dWebp from '../assets/wheel-rim-3d.webp';
+import wheelRim3dPng from '../assets/wheel-rim-3d.png';
 
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -82,15 +84,14 @@ export function mountWheelWarehouse({ onEquip, onNewWheel } = {}) {
   const empty = h(
     'div',
     { class: 'gw-empty' },
-    h('div', {
-      class: 'gw-empty__icon',
-      html:
-        '<svg viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-        '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>' +
-        '<path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.5 2.5M15.9 15.9l2.5 2.5M18.4 5.6l-2.5 2.5M8.1 15.9l-2.5 2.5"/></svg>',
-    }),
+    h('div', { class: 'gw-empty__icon' },
+      h('picture', {},
+        h('source', { srcset: wheelRim3dWebp, type: 'image/webp' }),
+        h('img', { src: wheelRim3dPng, alt: '3D 轮毂', class: 'gw-empty__rim' })
+      )
+    ),
     h('h3', { class: 'gw-empty__title' }, '还没有轮毂'),
-    h('p', { class: 'gw-empty__hint' }, '去工作室生成你的第一款轮毂，它会出现在这里，随时换装到任意车'),
+    h('p', { class: 'gw-empty__hint' }, '去工作室生成你的第一款轮毂'),
     h('button', {
       class: 'gw-empty__cta',
       onclick: () => {

@@ -251,8 +251,21 @@
     rgba(12, 10, 30, 0.5);
 }
 .gw-empty__icon {
-  color: rgba(0,0,0,0.4);
-  filter:;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+/* 空状态用真实 3D 轮毂渲染图（银色金属质感，适配深浅主题）。
+   PNG/WebP 均为透明底、方形留白，display 尺寸 84px 足够看清辐条细节。 */
+.gw-empty__rim {
+  width: 84px;
+  height: 84px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 14px rgba(0,0,0,0.35));
+}
+:root[data-theme='light'] .gw-empty__rim {
+  filter: drop-shadow(0 6px 14px rgba(30,36,52,0.22));
 }
 .gw-empty__title {
   margin: 0;
