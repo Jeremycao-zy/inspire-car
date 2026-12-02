@@ -1253,9 +1253,9 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
     );
   }
 
-  /* ICP 备案号（工信部硬性要求）：网站底部必须悬挂备案号，且链接指向 beian.miit.gov.cn。
-   * 公安联网备案通过后再在下方补一条公安备案号（形如「冀公网安备 XXXXXXXX 号」，
-   * 链接 https://beian.mps.gov.cn），两者并列展示，勿删本节点。 */
+  /* 双备案号公示：工信部 ICP 备案号（链接 beian.miit.gov.cn）与公安联网备案号
+   *（链接公安部互联网站安全管理服务平台查询入口）均已公示，并列展示于页脚。
+   * 两者均为法规要求的公示节点，勿删。 */
   legalFoot.appendChild(
     el(
       'a',
@@ -1266,6 +1266,18 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
         rel: 'noopener noreferrer',
       },
       '冀ICP备2026051099号-1'
+    )
+  );
+  legalFoot.appendChild(
+    el(
+      'a',
+      {
+        class: 'garage-legal__icp',
+        href: 'https://beian.mps.gov.cn/#/query/webSearch?code=13112502001111',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+      },
+      '冀公网安备13112502001111号'
     )
   );
   root.appendChild(legalFoot);
