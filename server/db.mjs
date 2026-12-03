@@ -2396,6 +2396,59 @@ function pickEnum(value, allowed, fallback) {
   return allowed.includes(v) ? v : fallback;
 }
 
+/** 在 ISO 时间上加整数天（用 UTC 计算，避免夏令时漂移）。 */
+function addDays(isoString, days) {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return null;
+  d.setUTCDate(d.getUTCDate() + Number(days));
+  return d.toISOString();
+}
+
+/**
+ * 在 ISO 时间上加 N 个工作日：只跳过周六 / 周日。
+ * 不识别法定节假日（各地区调休规则每年变化，需外部日历服务才能准确），
+ * 因此这是「工作日」的业务近似口径，已与产品侧确认可用。
+ */
+function addBusinessDays(isoString, days) {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return null;
+  let remaining = Math.max(0, Number(days) || 0);
+  while (remaining > 0) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const weekday = d.getUTCDay();
+    if (weekday === 0 || weekday === 6) continue; // 周日 / 周六
+    remaining -= 1;
+  }
+  return d.toISOString();
+}
+
+/**
+ * 举报是否属于 24 小时加急：
+ *   · type === 'minor'（涉未成年人）一律加急；
+ *   · type === 'copyright' 仅在 category 标注违法时加急；
+ *   · 其余类型按 category 命中「违法 / 涉未成年人」关键词加急。
+ */
+function isUrgentReport(type, category) {
+  const t = String(type || '');
+  const c = String(category || '').toLowerCase();
+  const illegal = /(illegal|unlawful|violation|违法|非法|犯罪|色情|暴恐|恐怖|毒品|赌博|诈骗|违禁)/.test(c);
+  const minor = /(minor|未成年|儿童|青少年|少年)/.test(c);
+  if (t === 'minor') return true;
+  if (t === 'copyright') return illegal;
+  return illegal || minor;
+}
+
+/**
+ * 审计留存期：网络日志类 at+180 天（《网络安全法》第 23 条 ≥6 个月）；
+ * 交易 / 订单 / 支付 / 退款 / 权益类 at+1095 天（《电子商务法》第 31 条 ≥3 年）。
+ * 仅用于标注到期日，绝不能用它做自动清理 —— 日志与工单全量永久保留。
+ */
+function auditRetainUntil(action, at) {
+  const a = String(action || '').toLowerCase();
+  const transactional = /(order|pay|payment|refund|entitlement|交易|订单|支付|退款)/.test(a);
+  return addDays(at, transactional ? 1095 : 180);
+}
+
 /* ------------------------- 1) 举报 / 投诉工单 ------------------------- */
 
 /** 时间线条目的字段规范化。 */
@@ -2439,6 +2492,8 @@ function normalizeReport(data = {}, now = new Date().toISOString()) {
     },
     reporterUid: input.reporterUid == null ? null : String(input.reporterUid),
     contact: String(input.contact || ''),
+    // 工单来源：web / api / admin（后台手工录单）等，路由层可据此区分录入渠道。
+    source: String(input.source || ''),
     category: String(input.category || ''),
     detail: String(input.detail || ''),
     evidence: Array.isArray(input.evidence)
@@ -2447,6 +2502,8 @@ function normalizeReport(data = {}, now = new Date().toISOString()) {
     status: pickEnum(input.status, REPORT_STATUSES, 'pending'),
     priority: input.priority === 'urgent' ? 'urgent' : 'normal',
     slaDueAt: input.slaDueAt || null,
+    // 举报 / 处置 / 申诉记录按 1095 天留存（与处置记录口径一致）。仅标注，不自动清理。
+    retainUntil: String(input.retainUntil || addDays(String(input.createdAt || now), 1095) || ''),
     createdAt: String(input.createdAt || now),
     acknowledgedAt: input.acknowledgedAt || null,
     resolvedAt: input.resolvedAt || null,
@@ -2481,17 +2538,23 @@ function reportFromStorage(stored) {
   return { ...normalizeReport(clean), ...clean };
 }
 
-/** 浅合并 patch；timeline 特殊处理为「追加」而非覆盖。 */
+/** 浅合并 patch；timeline 特殊处理为「追加」而非覆盖；推进状态时自动补时间戳。 */
 function applyReportPatch(current, patch, timeline) {
+  const at = new Date().toISOString();
   const next = {
     ...current,
     ...patch,
     id: current.id,
     createdAt: current.createdAt,
   };
+  // 进入处理中而尚未确认受理：自动记录受理时间。
+  if (next.status === 'processing' && !next.acknowledgedAt) next.acknowledgedAt = at;
+  // 办结 / 驳回而尚未记录办结时间：自动记录办结时间。
+  if ((next.status === 'resolved' || next.status === 'rejected') && !next.resolvedAt) {
+    next.resolvedAt = at;
+  }
   if (timeline !== undefined) {
     const additions = Array.isArray(timeline) ? timeline : [timeline];
-    const at = new Date().toISOString();
     next.timeline = [
       ...(Array.isArray(current.timeline) ? current.timeline : []),
       ...additions.map((t) => normalizeTimelineEntry(t, at)),
@@ -2520,11 +2583,23 @@ export async function createReport(data = {}) {
   report.id = input.id ? String(input.id) : newId('rp');
   report.createdAt = now;
   report.status = 'pending';
+  // SLA 自动计算；调用方显式传入 priority / slaDueAt 时以调用方为准（后台手工建单）。
+  const urgent = isUrgentReport(report.type, input.category);
+  if (input.priority === undefined || input.priority === null || String(input.priority).trim() === '') {
+    report.priority = urgent ? 'urgent' : 'normal';
+  }
+  if (input.slaDueAt === undefined) {
+    report.slaDueAt = urgent
+      ? addDays(now, 1) // 24 小时
+      : addBusinessDays(now, 3); // 3 个工作日（仅跳过周末，不识别法定节假日）
+  }
+  report.retainUntil = addDays(now, 1095);
   const extraTimeline = Array.isArray(input.timeline) ? deepClone(input.timeline) : [];
   report.timeline = [
     {
       at: now,
-      actor: String(input.reporterUid || 'anonymous'),
+      // 后台手工录单可显式传 createdBy 指定操作人；缺省仍为举报人，不污染 reporterUid。
+      actor: String(input.createdBy || input.reporterUid || 'anonymous'),
       action: 'created',
       note: '举报已提交',
     },
@@ -2665,20 +2740,24 @@ function normalizeAudit(entry = {}, now = new Date().toISOString()) {
     before: e.before == null ? null : deepClone(e.before),
     after: e.after == null ? null : deepClone(e.after),
     ip: String(e.ip || ''),
+    // 双期限留存标注：普通操作 180 天，交易类 1095 天。仅标注，绝不据此清理。
+    retainUntil: String(e.retainUntil || auditRetainUntil(e.action, e.at || now) || ''),
   };
 }
 
 /**
  * 追加一条审计日志（永不裁剪、永不覆盖）。
- * 法规要求留存不少于 6 个月，因此这里没有任何按行数 / 时间的清理逻辑。
+ * 《网络安全法》第 23 条网络日志 ≥6 个月；《电子商务法》第 31 条订单/支付/退款 ≥3 年。
+ * 因此这里没有任何按行数 / 时间的清理逻辑，retainUntil 只是标注字段。
  * @param {object} entry
- * @returns {Promise<object>} entry（含自动补齐的 id / at）
+ * @returns {Promise<object>} entry（含自动补齐的 id / at / retainUntil）
  */
 export async function appendAudit(entry = {}) {
   const at = new Date().toISOString();
   const record = normalizeAudit(entry, at);
   record.id = newId('au');
   record.at = at;
+  record.retainUntil = auditRetainUntil(record.action, at);
   if (dbMode === 'sql') {
     await pool.query(
       'INSERT INTO audit_log (id, "at", action, actor, data) VALUES ($1, $2, $3, $4, $5)',

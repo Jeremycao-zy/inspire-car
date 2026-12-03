@@ -7,19 +7,24 @@
  *
  *      看板基础（原有）：
  *        GET  /admin                            看板页（未登录显示登录框，已登录显示仪表盘）
- *        POST /api/admin/login                 提交令牌 + 可选 operator，成功后种下随机 sid cookie
+ *        POST /api/admin/login                 管理员账号密码登录（另保留应急令牌），成功后种随机 sid cookie
  *        POST /api/admin/logout                销毁服务端会话并清空 cookie
  *        GET  /api/admin/stream                SSE 实时推送运营统计（需鉴权）
  *        GET  /api/admin/stats                 聚合后的运营数据 JSON（需鉴权，返回结构保持不变）
  *
  *      管理 API（全部需鉴权，未授权统一 401 {error:'未授权'}）：
+ *        GET  /api/admin/session                          当前管理员 / 角色 / 能力表
+ *        GET|POST /api/admin/accounts                     管理员账号列表 / 新建
+ *        POST /api/admin/accounts/:id/update|reset-password|delete
  *        GET  /api/admin/overview                         首页卡片计数
+ *        POST /api/admin/reports                          管理员手工录单（邮件/电话/12377 转办）
  *        GET  /api/admin/reports                          举报工单列表
  *        GET  /api/admin/reports/:id                      工单详情
  *        POST /api/admin/reports/:id/ack                 受理
  *        POST /api/admin/reports/:id/resolve              处置（通过 / 驳回）
  *        POST /api/admin/reports/:id/appeal-review        申诉复核
  *        GET  /api/admin/forum/topics                     主题列表（含隐藏、支持 q 模糊过滤）
+ *        GET  /api/admin/forum/replies                    回复列表（可按 topicId 过滤）
  *        GET  /api/admin/forum/topics/:id                 主题 + 回复详情（含隐藏）
  *        POST /api/admin/forum/topics/:id/hide|restore    隐藏 / 恢复主题
  *        POST /api/admin/forum/replies/:id/hide|restore   隐藏 / 恢复回复
@@ -52,6 +57,7 @@ import { fileURLToPath } from 'node:url';
 import * as db from './db.mjs';
 import { BUILTIN_WORDS } from './moderation.mjs';
 import { clientIpOf } from './ipRegion.mjs';
+import * as adminAccounts from './adminAccounts.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -67,6 +73,14 @@ const SESSION_MAX = 1000;                        // 会话表防御性上限
 const MAX_ADMIN_BODY = 2 * 1024 * 1024;         // 后台请求体上限
 const MAX_ID_LEN = 128;                         // 路径 ID 长度上限
 const OPEN_REPORT_STATUSES = ['pending', 'processing', 'appealed'];
+const REPORT_TYPES = ['content', 'copyright', 'minor', 'other'];
+const REPORT_TARGET_TYPES = ['topic', 'reply', 'user', 'plan'];
+/** 举报来源：公开站内举报 / 电话 / 邮件 / 12377 或主管部门转办 */
+const REPORT_SOURCES = ['onsite', 'phone', 'email', 'authority_transfer'];
+const RESOLVE_ACTIONS = [
+  'delete_content', 'warn', 'restrict', 'ban', 'reject', 'restore',
+  'resolve', 'resolved', 'rejected', // 兼容旧调用方
+];
 
 /* 确保目录存在 */
 try { fs.mkdirSync(ANALYTICS_DIR, { recursive: true }); } catch {}
@@ -204,6 +218,73 @@ export function adminActor(req, u) {
   if (q && q === adminToken) return 'admin';
   const s = sessionFromRequest(req);
   return (s && s.operator) || 'admin';
+}
+
+/**
+ * 当前会话摘要（供 /api/admin/session 与账号管理使用）。
+ * ?token= 兼容路径视为 owner，保证首次部署 / 应急时不会被角色门禁锁死。
+ * @returns {{operator:string,role:string,adminId:(string|null),via:string}|null}
+ */
+function sessionInfo(req, u) {
+  const q = u && u.searchParams ? u.searchParams.get('token') : null;
+  if (q && q === adminToken) {
+    return { operator: 'admin', role: 'owner', adminId: null, via: 'token' };
+  }
+  const s = sessionFromRequest(req);
+  if (!s) return null;
+  return {
+    operator: s.operator || 'admin',
+    role: s.role || 'owner',
+    adminId: s.adminId == null ? null : s.adminId,
+    via: s.via || 'token',
+  };
+}
+
+/** 角色能力判断；依赖模块尚未就绪时放行，避免误伤现有功能。 */
+function roleCan(role, cap) {
+  try {
+    return Boolean(adminAccounts.roleCan(role, cap));
+  } catch {
+    return true;
+  }
+}
+
+/** 根据路径判定所需能力；返回空串表示不做额外门禁。 */
+function capabilityFor(p) {
+  if (p.startsWith('/api/admin/accounts')) return 'accounts';
+  if (p === '/api/admin/audit') return 'audit';
+  if (p.startsWith('/api/admin/users')) return 'users';
+  if (p === '/api/admin/compliance') return 'compliance';
+  if (p === '/api/admin/announcements') return 'announcements';
+  if (p.startsWith('/api/admin/reports') ||
+      p.startsWith('/api/admin/forum') ||
+      p === '/api/admin/moderation/words') return 'moderate';
+  // session / overview / stats / stream 是所有已登录管理员都可读的公共区
+  return '';
+}
+
+/** 生成前端所需的完整能力表（始终包含 UI 依赖的六个键）。 */
+function capabilitiesOf(role) {
+  const caps = ['accounts', 'users', 'compliance', 'announcements', 'moderate', 'audit'];
+  const out = {};
+  for (const cap of caps) out[cap] = roleCan(role, cap);
+  return out;
+}
+
+/** 账号对象对外一律走 safeAccount，绝不把密码 / 哈希写进响应或审计。 */
+function safeAccountById(id) {
+  try {
+    const a = adminAccounts.getAdminAccountById(id);
+    return a ? adminAccounts.safeAccount(a) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** db 层 normalizeReport 暂未保留 source，统一在 API 出口补齐该字段。 */
+function reportView(r) {
+  if (!r || typeof r !== 'object') return r;
+  return { ...r, source: r.source == null ? '' : String(r.source) };
 }
 
 function setCookie(res, value, maxAge) {
@@ -530,6 +611,163 @@ async function handleAdminApi(req, res, u) {
   const p = u.pathname;
   const method = req.method;
 
+  /* ---- 角色门禁：只加校验，不改业务逻辑本身 ---- */
+  const needed = capabilityFor(p);
+  if (needed) {
+    const info = sessionInfo(req, u);
+    if (!info || !roleCan(info.role, needed)) {
+      return sendJson(res, 403, { error: '当前管理员角色无权执行该操作' });
+    }
+  }
+
+  /* ---- 当前会话（前端据此显示管理员与隐藏无权版块） ---- */
+  if (p === '/api/admin/session' && method === 'GET') {
+    const info = sessionInfo(req, u);
+    if (!info) return sendJson(res, 401, { error: '未授权' });
+    return sendJson(res, 200, { ok: true, ...info, capabilities: capabilitiesOf(info.role) });
+  }
+
+  /* ---- 管理员账号管理（仅 owner / 具备 accounts 能力） ---- */
+  if (p === '/api/admin/accounts' && method === 'GET') {
+    // adminAccounts.listAdminAccounts() 返回 {total, items}，不再二次包装
+    return sendJson(res, 200, await adminAccounts.listAdminAccounts());
+  }
+
+  if (p === '/api/admin/accounts' && method === 'POST') {
+    const body = await readAdminBody(req);
+    const actor = adminActor(req, u);
+    const created = await adminAccounts.createAdminAccount({ ...body, createdBy: actor });
+    const after = created ? adminAccounts.safeAccount(created) : null;
+    await recordAudit(req, u, {
+      action: 'admin_account_created', targetType: 'admin_account',
+      targetId: after && after.id != null ? after.id : '',
+      reason: '新建管理员账号', basis: (after && after.role) || '',
+      before: null, after,
+    });
+    return sendJson(res, 201, { ok: true, account: after });
+  }
+
+  const accountAction = p.match(/^\/api\/admin\/accounts\/([^/]+)\/(update|reset-password|delete)$/);
+  if (accountAction && method === 'POST') {
+    const id = decodePathId(accountAction[1]);
+    const action = accountAction[2];
+    const actor = adminActor(req, u);
+    const before = safeAccountById(id);
+    let auditAction = '';
+    let after = null;
+    if (action === 'reset-password') {
+      const body = await readAdminBody(req);
+      const password = String((body && body.password) || '');
+      if (!password) return sendJson(res, 400, { error: '缺少 password' });
+      await adminAccounts.resetAdminPassword(id, password, actor);
+      after = safeAccountById(id);
+      auditAction = 'admin_account_password_reset';
+    } else if (action === 'update') {
+      const body = await readAdminBody(req);
+      await adminAccounts.updateAdminAccount(id, body, actor);
+      after = safeAccountById(id);
+      auditAction = 'admin_account_updated';
+    } else {
+      await adminAccounts.deleteAdminAccount(id, actor);
+      after = null;
+      auditAction = 'admin_account_deleted';
+    }
+    await recordAudit(req, u, {
+      action: auditAction, targetType: 'admin_account', targetId: id,
+      reason: `管理员账号${action === 'delete' ? '删除' : action === 'update' ? '更新' : '重置密码'}`,
+      basis: before && before.role ? before.role : '',
+      before, after,
+    });
+    return sendJson(res, 200, { ok: true, account: after });
+  }
+
+  /* ---- 管理员手工录单（邮件 / 电话 / 12377 转办等渠道） ---- */
+  if (p === '/api/admin/reports' && method === 'POST') {
+    const body = await readAdminBody(req);
+    const type = cleanText(body && body.type, 40);
+    const targetType = cleanText(body && body.targetType, 40);
+    const targetId = cleanText(body && body.targetId, MAX_ID_LEN);
+    const rawDetail = String((body && body.detail) || '');
+    const source = cleanText(body && body.source, 40) || 'email';
+    if (!REPORT_TYPES.includes(type)) {
+      return sendJson(res, 400, { error: 'type 必须为 content / copyright / minor / other' });
+    }
+    if (!REPORT_TARGET_TYPES.includes(targetType)) {
+      return sendJson(res, 400, { error: 'targetType 必须为 topic / reply / user / plan' });
+    }
+    if (!targetId) return sendJson(res, 400, { error: '缺少 targetId' });
+    if (!rawDetail.trim() || rawDetail.length > 2000) {
+      return sendJson(res, 400, { error: '举报详情必填且不得超过 2000 字' });
+    }
+    if (!REPORT_SOURCES.includes(source)) {
+      return sendJson(res, 400, { error: 'source 必须为 onsite / phone / email / authority_transfer' });
+    }
+    const category = cleanText(body && body.category, 100);
+    const contact = cleanText(body && body.contact, 200);
+    const evidence = cleanText(body && body.evidence, 2000);
+
+    // 内容快照：与公开举报一致，便于内容删除后追溯
+    let targetSnapshot = null;
+    if (targetType === 'topic') {
+      const topic = await db.getTopic(targetId);
+      if (topic) {
+        targetSnapshot = {
+          title: String(topic.title || ''), body: String(topic.body || ''),
+          username: String(topic.username || ''), createdAt: String(topic.createdAt || ''),
+        };
+      }
+    } else if (targetType === 'reply' && typeof db.getReply === 'function') {
+      const reply = await db.getReply(targetId);
+      if (reply) {
+        targetSnapshot = {
+          title: '', body: String(reply.body || ''),
+          username: String(reply.username || ''), createdAt: String(reply.createdAt || ''),
+        };
+      }
+    }
+
+    const actor = adminActor(req, u);
+    const data = {
+      type, targetType, targetId, targetSnapshot,
+      // 手工录单没有举报人 uid；createdBy 只用于 timeline 首条 actor，不写 reporterUid。
+      reporterUid: null,
+      createdBy: actor,
+      contact, category, detail: rawDetail.trim(), evidence,
+      source, status: 'pending',
+      timeline: [{
+        at: new Date().toISOString(),
+        actor,
+        action: 'created',
+        note: '管理员手工录单',
+      }],
+    };
+    // 显式 priority / slaDueAt 优先，db.createReport 契约支持调用方覆盖
+    if (body && (body.priority === 'urgent' || body.priority === 'normal')) {
+      data.priority = body.priority;
+    }
+    if (body && body.slaDueAt) data.slaDueAt = cleanText(body.slaDueAt, 60);
+
+    // source / priority / slaDueAt / createdBy 均由 db.createReport 直接落库，无需事后 patch
+    const created = await db.createReport(data);
+    const id = created && created.id ? created.id : '';
+    await recordAudit(req, u, {
+      action: 'report_manual_created', targetType: 'report', targetId: id,
+      reason: category || '管理员手工录单', basis: `source=${source};type=${type}`,
+      before: null,
+      after: {
+        id, source, status: 'pending',
+        priority: created && created.priority ? created.priority : null,
+        slaDueAt: created && created.slaDueAt ? created.slaDueAt : null,
+      },
+    });
+    return sendJson(res, 201, {
+      ok: true,
+      id,
+      slaDueAt: created && created.slaDueAt ? created.slaDueAt : null,
+      priority: created && created.priority ? created.priority : null,
+    });
+  }
+
   /* ---- 首页总览卡片 ---- */
   if (p === '/api/admin/overview' && method === 'GET') {
     const stats = buildStats();
@@ -573,9 +811,13 @@ async function handleAdminApi(req, res, u) {
   if (p === '/api/admin/reports' && method === 'GET') {
     const status = cleanText(u.searchParams.get('status'), 40) || undefined;
     const type = cleanText(u.searchParams.get('type'), 40) || undefined;
-    return sendJson(res, 200, await db.listReports({
+    const result = await db.listReports({
       status, type, page: pageOf(u), pageSize: pageSizeOf(u),
-    }));
+    });
+    return sendJson(res, 200, {
+      ...result,
+      items: Array.isArray(result && result.items) ? result.items.map(reportView) : [],
+    });
   }
 
   const ackMatch = p.match(/^\/api\/admin\/reports\/([^/]+)\/ack$/);
@@ -596,7 +838,7 @@ async function handleAdminApi(req, res, u) {
       before: { status: before.status, assignee: before.assignee },
       after: { status: 'processing', assignee },
     });
-    return sendJson(res, 200, { ok: true, report });
+    return sendJson(res, 200, { ok: true, report: reportView(report) });
   }
 
   const resolveMatch = p.match(/^\/api\/admin\/reports\/([^/]+)\/resolve$/);
@@ -606,11 +848,14 @@ async function handleAdminApi(req, res, u) {
     const before = await db.getReport(id);
     if (!before) return sendJson(res, 404, { error: '工单不存在' });
     const action = cleanText(body && body.action, 40).toLowerCase();
-    if (!['resolve', 'resolved', 'reject', 'rejected'].includes(action)) {
-      return sendJson(res, 400, { error: 'action 必须为 resolve 或 reject' });
+    if (!RESOLVE_ACTIONS.includes(action)) {
+      return sendJson(res, 400, {
+        error: 'action 必须为 delete_content / warn / restrict / ban / reject / restore',
+      });
     }
-    const rejected = action.startsWith('reject');
-    const status = rejected ? 'rejected' : 'resolved';
+    const rejected = action === 'reject' || action === 'rejected';
+    const restored = action === 'restore';
+    const status = rejected ? 'rejected' : restored ? 'restored' : 'resolved';
     const at = new Date().toISOString();
     const actor = adminActor(req, u);
     const note = cleanText(body && body.note, 2000);
@@ -633,14 +878,14 @@ async function handleAdminApi(req, res, u) {
     await db.updateReport(id, { status, resolution, resolvedAt: at, timeline });
     const report = await db.getReport(id);
     await recordAudit(req, u, {
-      action: rejected ? 'reject_report' : 'resolve_report',
+      action: rejected ? 'reject_report' : restored ? 'restore_report' : 'resolve_report',
       targetType: 'report', targetId: id,
       reason: note || (rejected ? '驳回举报' : '处置举报'),
       basis,
       before: { status: before.status, resolution: before.resolution || null },
       after: { status, resolution },
     });
-    return sendJson(res, 200, { ok: true, report });
+    return sendJson(res, 200, { ok: true, report: reportView(report) });
   }
 
   const appealMatch = p.match(/^\/api\/admin\/reports\/([^/]+)\/appeal-review$/);
@@ -651,7 +896,8 @@ async function handleAdminApi(req, res, u) {
     if (!before) return sendJson(res, 404, { error: '工单不存在' });
     const result = cleanText(body && body.result, 40).toLowerCase();
     if (!result) return sendJson(res, 400, { error: '缺少 result' });
-    const restored = ['restore', 'restored', 'uphold', 'accept', 'accepted', 'sustain'].includes(result);
+    // approved / restore 等 = 申诉成立并恢复内容；upheld = 维持原处置（不复原）
+    const restored = ['approved', 'restore', 'restored', 'uphold', 'accept', 'accepted', 'sustain'].includes(result);
     const status = restored ? 'restored' : 'resolved';
     const at = new Date().toISOString();
     const actor = adminActor(req, u);
@@ -677,7 +923,7 @@ async function handleAdminApi(req, res, u) {
       before: { status: before.status, appeal: previousAppeal },
       after: { status, appeal },
     });
-    return sendJson(res, 200, { ok: true, report });
+    return sendJson(res, 200, { ok: true, report: reportView(report) });
   }
 
   const reportDetail = p.match(/^\/api\/admin\/reports\/([^/]+)$/);
@@ -685,7 +931,7 @@ async function handleAdminApi(req, res, u) {
     const id = decodePathId(reportDetail[1]);
     const report = await db.getReport(id);
     if (!report) return sendJson(res, 404, { error: '工单不存在' });
-    return sendJson(res, 200, { report });
+    return sendJson(res, 200, { report: reportView(report) });
   }
 
   /* ---- 论坛内容管理 ---- */
@@ -707,6 +953,34 @@ async function handleAdminApi(req, res, u) {
     return sendJson(res, 200, {
       total: filtered.length, page, pageSize,
       topics: filtered.slice(start, start + pageSize),
+    });
+  }
+
+  /* ---- 回复列表：按 topicId 聚合现有主题详情，省去前端逐帖请求 ---- */
+  if (p === '/api/admin/forum/replies' && method === 'GET') {
+    const topicId = cleanText(u.searchParams.get('topicId'), 64);
+    const page = pageOf(u);
+    const pageSize = pageSizeOf(u);
+    const all = await collectItems(
+      (pg) => db.listTopics({ page: pg, pageSize: 100, includeHidden: true }),
+      20
+    );
+    const ids = all
+      .filter((t) => !topicId || String(t && t.id) === topicId)
+      .map((t) => t && t.id)
+      .filter((id) => id != null)
+      .slice(0, 200); // 上限 200 帖，避免 admin 端一次拉取过多
+    const replies = [];
+    for (const id of ids) {
+      const full = await db.getTopic(id, { includeHidden: true });
+      const list = Array.isArray(full && full.replies) ? full.replies : [];
+      for (const r of list) replies.push({ ...r, topicId: r.topicId != null ? r.topicId : id });
+    }
+    replies.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const start = (page - 1) * pageSize;
+    return sendJson(res, 200, {
+      total: replies.length, page, pageSize,
+      items: replies.slice(start, start + pageSize),
     });
   }
 
@@ -908,7 +1182,8 @@ function readDashboardHtml() {
 export async function handleAdmin(req, res, u) {
   const p = u.pathname;
 
-  // 登录：operator 为审计日志里的「谁」，默认 admin
+  // 登录：多管理员账号密码优先；保留应急令牌兼容路径。忽略手填 operator，
+  // 审计操作者一律来自会话中已验证的账号，避免任意伪造。
   if (p === '/api/admin/login' && req.method === 'POST') {
     let body;
     try {
@@ -916,22 +1191,48 @@ export async function handleAdmin(req, res, u) {
     } catch (e) {
       return sendJson(res, 400, { error: e.message });
     }
-    const token = cleanText(body && body.token, 512);
-    if (token !== adminToken) return sendJson(res, 401, { ok: false, error: '令牌错误' });
-    const operator = String((body && body.operator) || '')
-      .replace(/[\r\n\t]+/g, ' ')
-      .trim()
-      .slice(0, 64) || 'admin';
+    const username = cleanText(body && body.username, 100);
+    const password = String((body && body.password) || '');
+    let session;
+
+    if (username || password) {
+      let result;
+      try {
+        result = await adminAccounts.verifyAdminLogin(username, password);
+      } catch (e) {
+        return sendJson(res, 400, { error: e.message });
+      }
+      if (!result || !result.ok) {
+        const reason = result && result.reason;
+        const error = reason === 'disabled' ? '账号已停用'
+          : reason === 'locked' ? '账号已锁定，请稍后再试'
+          : '账号或密码错误'; // not_found / bad_password 同文案，不泄露用户名是否存在
+        return sendJson(res, 401, { ok: false, error });
+      }
+      const account = result.account || {};
+      session = {
+        operator: String(account.username || username),
+        adminId: account.id == null ? null : account.id,
+        role: String(account.role || 'moderator'),
+        via: 'password',
+      };
+      try { await adminAccounts.touchAdminLogin(account.id); } catch { /* 不影响登录 */ }
+    } else {
+      const token = cleanText(body && body.token, 512);
+      if (token !== adminToken) return sendJson(res, 401, { ok: false, error: '令牌错误' });
+      session = { operator: 'admin', adminId: null, role: 'owner', via: 'token' };
+    }
+
     const sid = crypto.randomBytes(24).toString('base64url');
     pruneSessions();
     adminSessions.set(sid, {
-      operator,
+      ...session,
       loginAt: Date.now(),
       lastSeenAt: Date.now(),
       ip: clientIpOf(req),
     });
     setCookie(res, sid, 60 * 60 * 24 * 30);
-    return sendJson(res, 200, { ok: true, operator });
+    return sendJson(res, 200, { ok: true, operator: session.operator, role: session.role, via: session.via });
   }
 
   // 登出：先销毁服务端会话，再清 cookie（否则旧 sid 还能继续用）
@@ -988,25 +1289,45 @@ export async function handleAdmin(req, res, u) {
 function loginHtml() {
   return `<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>灵感改装 · 运营看板登录</title>
+<title>灵感改装 · 管理员登录</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:#0f172a;color:#e2e8f0;min-height:100vh;display:flex;align-items:center;justify-content:center}
-.card{background:#1e293b;padding:32px 36px;border-radius:16px;width:360px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+.card{background:#1e293b;padding:32px 36px;border-radius:16px;width:380px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
 h1{font-size:18px;margin:0 0 6px} p{color:#94a3b8;font-size:13px;margin:0 0 20px}
-label{display:block;font-size:13px;margin-bottom:6px;color:#cbd5e1}
+label{display:block;font-size:13px;margin:14px 0 6px;color:#cbd5e1}
 input{width:100%;padding:11px 12px;border-radius:9px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:14px}
 button{margin-top:18px;width:100%;padding:11px;border:0;border-radius:9px;background:#2563eb;color:#fff;font-size:14px;cursor:pointer}
 button:hover{background:#1d4ed8}
 #msg{color:#fca5a5;font-size:12px;margin-top:12px;min-height:16px}
+details{margin-top:20px;border-top:1px solid #334155;padding-top:14px}
+summary{cursor:pointer;color:#94a3b8;font-size:12px}
+.tip{color:#64748b;font-size:11px;line-height:1.6;margin-top:8px}
 </style></head><body><div class="card">
-<h1>运营看板登录</h1><p>输入看板令牌（启动日志 / ADMIN_TOKEN）</p>
-<label>令牌</label><input id="tok" type="password" placeholder="粘贴令牌">
-<button id="go">进入看板</button><div id="msg"></div>
+<h1>管理员登录</h1><p>使用管理员账号登录后台，操作将记录到审计日志</p>
+<label for="username">管理员账号</label><input id="username" type="text" autocomplete="username" placeholder="用户名">
+<label for="pwd">密码</label><input id="pwd" type="password" autocomplete="current-password" placeholder="密码">
+<button id="go">登录后台</button><div id="msg"></div>
+<details><summary>使用应急令牌登录</summary>
+<label for="tok">令牌（首次部署 / ADMIN_TOKEN）</label><input id="tok" type="password" placeholder="粘贴令牌">
+<button id="goToken">令牌登录</button>
+<div class="tip">应急令牌以 owner 身份登录，仅供首次部署或账号系统不可用时救急。</div>
+</details>
 </div><script>
-const btn=document.getElementById('go');
-btn.onclick=async()=>{
-  const r=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:document.getElementById('tok').value})});
-  if(r.ok){location.href='/admin';}else{document.getElementById('msg').textContent='令牌错误';}
-};
+const msg=document.getElementById('msg');
+async function login(payload){
+  msg.textContent='正在登录…';
+  try{
+    const r=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    let data={};try{data=await r.json();}catch{}
+    if(r.ok){location.href='/admin';return;}
+    msg.textContent=data.error||'登录失败，请检查账号密码';
+  }catch(e){msg.textContent='网络异常，请稍后重试';}
+}
+document.getElementById('go').onclick=()=>login({
+  username:document.getElementById('username').value,
+  password:document.getElementById('pwd').value
+});
+document.getElementById('goToken').onclick=()=>login({token:document.getElementById('tok').value});
+document.getElementById('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('go').click();});
 </script></body></html>`;
 }

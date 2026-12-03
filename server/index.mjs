@@ -277,7 +277,13 @@ async function enforceAccountStatus(req, res, uid) {
   } catch {
     return true;
   }
-  const status = String((st && st.status) || 'active');
+  let status = String((st && st.status) || 'active');
+  // 数据层忠实返回存储值，不判过期；到期的限制 / 封禁在此自动视为恢复 active。
+  // 未填 statusUntil 表示永久处置，不做过期放行。
+  if (status !== 'active' && st && st.statusUntil) {
+    const untilMs = Date.parse(String(st.statusUntil));
+    if (Number.isFinite(untilMs) && untilMs <= Date.now()) status = 'active';
+  }
   if (status === 'banned') {
     sendJson(res, 403, { error: '账号已被封禁，如有异议可通过 legal@inspire-car.com 申诉' });
     return false;
@@ -396,6 +402,8 @@ async function handleForumReport(req, res) {
       category,
       detail,
       evidence,
+      // 站内公开举报，来源写死；绝不信任客户端传值（电话/邮件/12377 转办只能由后台手工录单）
+      source: 'onsite',
       status: 'pending',
     });
   } catch (e) {

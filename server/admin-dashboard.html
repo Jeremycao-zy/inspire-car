@@ -14,6 +14,8 @@ a{color:#60a5fa}
 .topbar .sub{color:#94a3b8;font-size:12px;margin-top:3px}
 .topbar-right{display:flex;align-items:center;gap:10px}
 .envtag{font-size:11px;color:#67e8f9;border:1px solid #0e7490;background:#0c2d3a;border-radius:999px;padding:3px 10px}
+.operator{font-size:12px;color:#cbd5e1}
+.operator .role{color:#67e8f9}
 .btn{background:#334155;color:#e2e8f0;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-size:13px}
 .btn:hover{background:#475569}
 .btn.primary{background:#2563eb;color:#fff}
@@ -80,6 +82,11 @@ td.wrap{white-space:normal;min-width:180px;max-width:320px;word-break:break-word
 .sidebar{width:210px;flex:none;position:sticky;top:22px;max-height:calc(100vh - 44px);overflow:auto;background:#111c30;border:1px solid #273449;border-radius:14px;padding:12px}
 .content{flex:1;min-width:0}
 .view[hidden]{display:none!important}
+/* 关键：.nav / .badge 等自带 display:flex 的元素，特异性高于浏览器 UA 的
+   [hidden]{display:none}，导致 nav.hidden = true 完全失效 —— 无权限的版块入口
+   仍会出现在侧栏（点进去才报 403）。这里补一条全局规则统一兜住。 */
+[hidden]{display:none!important}
+.nav[hidden]{display:none!important}
 .side-summary{background:#0f172a;border:1px solid #273449;border-radius:10px;padding:10px 12px;margin-bottom:14px}
 .side-summary .st{font-size:11px;color:#94a3b8;margin-bottom:6px}
 .side-summary .sn{display:flex;justify-content:space-between;font-size:12px;gap:6px}
@@ -150,7 +157,7 @@ details[open] summary{border-bottom:1px solid #273449;margin-bottom:10px}
 .tier .tt{font-size:13px;font-weight:600;color:#e2e8f0;margin-bottom:6px}
 .tier .tb{font-size:12px;color:#94a3b8;line-height:1.7}
 /* toast */
-#toast{position:fixed;right:18px;bottom:18px;z-index:80;display:flex;flex-direction:column;gap:8px;max-width:min(360px,90vw)}
+#toast{position:fixed;right:18px;bottom:18px;z-index:80;display:flex;flex-direction:column;gap:8px;max-width:min(360px,90vw);pointer-events:none}
 .toast{background:#1e293b;border:1px solid #334155;border-left:3px solid #3b82f6;padding:10px 14px;border-radius:10px;font-size:13px;line-height:1.6;box-shadow:0 10px 30px rgba(0,0,0,.45);word-break:break-word}
 .toast.ok{border-left-color:#34d399}
 .toast.err{border-left-color:#f87171;color:#fecaca}
@@ -177,7 +184,7 @@ details[open] summary{border-bottom:1px solid #273449;margin-bottom:10px}
     <h1>灵感改装 · 管理后台</h1>
     <div class="sub" id="sub">加载中… <span id="live" class="live off">● 连接中</span></div>
   </div>
-  <div class="topbar-right"><span class="envtag">运营控制台</span><button class="btn" id="logout">退出登录</button></div>
+  <div class="topbar-right"><span class="operator" id="operatorInfo">当前管理员：加载中…</span><span class="envtag">运营控制台</span><button class="btn" id="logout">退出登录</button></div>
 </div>
 
 <div class="layout">
@@ -199,6 +206,7 @@ details[open] summary{border-bottom:1px solid #273449;margin-bottom:10px}
       </div></div>
       <div class="navgroup"><h3>账号</h3><div class="navlist">
         <button class="nav" data-act="nav" data-section="users">用户与权限<span class="badge" data-badge="users" hidden></span></button>
+        <button class="nav" data-act="nav" data-section="accounts" id="navAccounts">管理员账号</button>
       </div></div>
       <div class="navgroup"><h3>记录与配置</h3><div class="navlist">
         <button class="nav" data-act="nav" data-section="audit">操作审计日志</button>
@@ -215,7 +223,8 @@ details[open] summary{border-bottom:1px solid #273449;margin-bottom:10px}
       <div class="section">
         <h2>合规概览 <span class="hint">来自 /api/admin/overview · 切换版块时刷新</span></h2>
         <div class="cards small" id="complianceOverview"></div>
-        <div class="status" id="status-dashboard" style="margin-top:10px;margin-bottom:0"></div>
+        <div style="font-size:11px;color:#64748b;margin-top:10px;line-height:1.6">网络日志留存 180 天 / 交易与处置记录留存 3 年；审计日志追加写入不可删改。</div>
+        <div class="status" id="status-dashboard" style="margin-top:6px;margin-bottom:0"></div>
       </div>
       <div class="cards" id="kpi"></div>
       <div class="section">
@@ -280,7 +289,7 @@ details[open] summary{border-bottom:1px solid #273449;margin-bottom:10px}
     <section class="view" id="sec-replies" hidden>
       <div class="section">
         <h2>回复管理 <span class="hint">按帖子聚合 · 支持按 topicId 过滤</span></h2>
-        <div class="notice">回复列表由 <code>GET /api/admin/forum/topics</code> 与 <code>GET /api/admin/forum/topics/:id</code> 聚合得到（当前后端契约未提供独立回复列表接口）。填写帖子 ID 可只查看该帖下的回复。删除（下架）与恢复同样为软删除，需填写原因与依据。</div>
+        <div class="notice">回复列表来自 <code>GET /api/admin/forum/replies</code>，支持按 topicId 过滤；后端未实现时自动回退为按帖子详情聚合。删除（下架）与恢复同样为软删除，需填写原因与依据。</div>
         <div class="toolbar">
           <input type="text" data-filter="replies.topicId" placeholder="按 topicId 过滤（留空=全部）" style="width:250px" aria-label="帖子 ID">
           <button class="btn sm ghost" data-act="retry" data-key="replies">刷新</button>
@@ -374,6 +383,17 @@ details[open] summary{border-bottom:1px solid #273449;margin-bottom:10px}
       </div>
     </section>
 
+    <!-- ==================== 管理员账号 ==================== -->
+    <section class="view" id="sec-accounts" hidden>
+      <div class="section">
+        <h2>管理员账号 <span class="hint">仅 owner 可见 · 密码不回显</span></h2>
+        <div class="notice danger">管理员账号拥有后台操作权限：请仅授予必要角色并使用强密码。当前登录账号不可禁用或删除。密码只用于创建/重置，服务端不回显，本页任何地方都不展示或记录明文密码。</div>
+        <div class="toolbar"><button class="btn sm ghost" data-act="retry" data-key="accounts">刷新列表</button></div>
+        <div class="status" id="status-accounts"></div>
+        <div id="body-accounts"><div id="account-body"></div></div>
+      </div>
+    </section>
+
     <!-- ==================== 操作审计日志 ==================== -->
     <section class="view" id="sec-audit" hidden>
       <div class="section">
@@ -394,7 +414,7 @@ details[open] summary{border-bottom:1px solid #273449;margin-bottom:10px}
     <section class="view" id="sec-words" hidden>
       <div class="section">
         <h2>敏感词库 <span class="hint">内置词只读 · 自定义词可编辑</span></h2>
-        <div class="notice">内置词按类别折叠展示（只显示数量与分组，点击展开查看词条）。自定义词一行一个，保存后写入配置；词库可能被服务进程缓存，<strong>重启服务后生效</strong>。</div>
+        <div class="notice">内置词按类别折叠展示（只显示数量与分组，点击展开查看词条）。后端返回扁平词表，分类为本地启发式分组，仅用于折叠浏览，不参与拦截决策。自定义词一行一个，保存后写入配置；词库可能被服务进程缓存，<strong>重启服务后生效</strong>。</div>
         <div class="status" id="status-words"></div>
         <div id="body-words"></div>
       </div>
@@ -553,6 +573,18 @@ function timelineHtml(arr) {
  * ===================================================================== */
 
 /**
+ * 应急令牌入口（/admin?token=xxx）没有会话 cookie，后端同样接受 API 上的 token 查询参数。
+ * 把页面 URL 上的 token 透传给 API / SSE / stats，避免 token 登录方式一进后台就被 401 弹回登录页。
+ * token 只出现在请求 URL，不写入 DOM、不进入日志。
+ */
+function withToken(path) {
+  let token = '';
+  try { token = new URLSearchParams(location.search).get('token') || ''; } catch {}
+  if (!token) return path;
+  return path + (path.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(token);
+}
+
+/**
  * 统一 API 调用：same-origin 凭据、401 跳转、错误透传后端 error 文案。
  * @param {string} path 相对 /api/admin/ 的路径
  * @param {{method?:string, body?:object}} options
@@ -567,7 +599,7 @@ async function api(path, options) {
   }
   let res;
   try {
-    res = await fetch('/api/admin/' + path, init);
+    res = await fetch(withToken('/api/admin/' + path), init);
   } catch (e) {
     throw new Error('网络异常，服务可能暂不可用（' + (e && e.message ? e.message : '请求失败') + '）');
   }
@@ -603,8 +635,13 @@ function setStatus(key, html, isError) {
   el.innerHTML = html;
 }
 
+/** 版块内容容器 id（管理员账号版块使用契约要求的 #account-body）。 */
+function bodyElId(key) {
+  return key === 'accounts' ? 'account-body' : 'body-' + key;
+}
+
 function setBody(key, html) {
-  const el = document.getElementById('body-' + key);
+  const el = document.getElementById(bodyElId(key));
   if (!el) return;
   el.innerHTML = html;
   el.dataset.loadedOnce = '1';
@@ -618,7 +655,7 @@ function setPager(key, html) {
 function showLoadError(key, e) {
   const msg = e && e.message ? e.message : '未知错误';
   setStatus(key, '加载失败：' + esc(msg) + ' <button class="btn sm ghost" data-act="retry" data-key="' + esc(key) + '">重试</button>', true);
-  const body = document.getElementById('body-' + key);
+  const body = document.getElementById(bodyElId(key));
   if (body && !body.dataset.loadedOnce) body.innerHTML = '<div class="empty">该版块数据暂不可用。后端接口可能尚未就绪，请稍后点击「重试」。</div>';
 }
 
@@ -791,6 +828,8 @@ const st = {
   reports: { status: '', type: '', page: 1, pageSize: 10 },
   appeals: { page: 1, pageSize: 10 },
   users: { q: '', page: 1, pageSize: 10, pendingAction: '', items: [] },
+  accounts: { items: [] },
+  session: null,
   audit: { action: '', page: 1, pageSize: 10, items: [] },
   words: {},
   compliance: {},
@@ -859,6 +898,44 @@ async function refreshOverview() {
   return st.overview;
 }
 
+const ROLE_LABEL = { owner: '超级管理员', admin: '管理员', moderator: '版主' };
+const ACCOUNT_STATUS_LABEL = { active: '启用', disabled: '禁用' };
+
+/** 按会话 capabilities 控制导航与版块可见性；接口不可用时保持原有布局（后端仍会鉴权）。 */
+function applyCapabilities(s) {
+  const caps = (s && s.capabilities) || {};
+  const map = [
+    { section: 'accounts', allowed: caps.accounts !== false },
+    { section: 'users', allowed: caps.users !== false },
+    { section: 'compliance', allowed: caps.compliance !== false },
+    { section: 'announcements', allowed: caps.announcements !== false },
+  ];
+  map.forEach(({ section, allowed }) => {
+    const nav = document.querySelector('.nav[data-section="' + section + '"]');
+    const view = document.getElementById('sec-' + section);
+    if (nav) nav.hidden = !allowed;
+    if (view) view.hidden = !allowed;
+  });
+  if (!map.some((x) => x.section === st.section && x.allowed) &&
+      map.some((x) => x.section === st.section && !x.allowed)) activate('dashboard');
+}
+
+async function loadSession() {
+  try {
+    const s = await api('session');
+    st.session = s || {};
+    const name = String(pick(st.session, ['operator', 'displayName', 'username'], '未知'));
+    const role = String(pick(st.session, ['role'], ''));
+    const el = document.getElementById('operatorInfo');
+    if (el) el.innerHTML = '当前管理员：' + esc(name) + ' · <span class="role">' + esc(ROLE_LABEL[role] || role || '未知角色') + '</span>';
+    applyCapabilities(st.session);
+  } catch (e) {
+    const el = document.getElementById('operatorInfo');
+    if (el) el.textContent = '当前管理员：会话信息暂不可用';
+    // 会话接口未就绪时不隐藏任何版块；写操作仍由服务端鉴权兜底。
+  }
+}
+
 const SECTION_LOADERS = {
   dashboard: loadDashboard,
   topics: loadTopics,
@@ -868,6 +945,7 @@ const SECTION_LOADERS = {
   sanctions: loadSanctions,
   appeals: loadAppeals,
   users: loadUsers,
+  accounts: loadAccounts,
   audit: loadAudit,
   words: loadWords,
   compliance: loadCompliance,
@@ -888,10 +966,20 @@ async function loadSection(key) {
   }
 }
 
+/** 会话能力仲裁（只控制契约列出的四个版块，其它版块始终可见）。 */
+function allowedSection(key) {
+  const caps = (st.session && st.session.capabilities) || {};
+  if (key === 'accounts') return caps.accounts !== false;
+  if (key === 'users') return caps.users !== false;
+  if (key === 'compliance') return caps.compliance !== false;
+  if (key === 'announcements') return caps.announcements !== false;
+  return true;
+}
+
 function activate(key) {
-  if (!SECTION_LOADERS[key]) return;
+  if (!SECTION_LOADERS[key] || !allowedSection(key)) return;
   st.section = key;
-  document.querySelectorAll('.view').forEach((s) => { s.hidden = s.id !== 'sec-' + key; });
+  document.querySelectorAll('.view').forEach((s) => { s.hidden = s.id !== 'sec-' + key || !allowedSection(key); });
   document.querySelectorAll('.nav').forEach((b) => { b.classList.toggle('active', b.dataset.section === key); });
   const active = document.querySelector('.nav.active');
   if (active && active.scrollIntoView) { try { active.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch {} }
@@ -948,29 +1036,47 @@ async function loadTopics() {
   setStatus('topics', '已加载 ' + fmt(list.length) + ' 条帖子 · 下架为软删除，保留原文快照可恢复');
 }
 
+/** 旧版后端无独立回复列表接口时的兜底：按帖子详情聚合。 */
+async function aggregateReplies(s) {
+  const topicsResp = await api('forum/topics?' + qs({ page: s.page, includeHidden: '1' }));
+  const topics = Array.isArray(topicsResp.topics) ? topicsResp.topics : (Array.isArray(topicsResp.items) ? topicsResp.items : []);
+  const details = await Promise.all(topics.slice(0, 10).map((t) =>
+    api('forum/topics/' + encodeURIComponent(pick(t, ['id'], ''))).catch(() => ({ replies: [] }))));
+  const replies = [];
+  topics.slice(0, 10).forEach((t, i) => {
+    const list = Array.isArray(details[i].replies) ? details[i].replies : [];
+    list.forEach((r) => replies.push(Object.assign({}, r, {
+      topicId: pick(t, ['id'], ''), topicTitle: pick(t, ['title'], ''),
+    })));
+  });
+  return {
+    replies,
+    d: { total: Number(topicsResp.total) || topics.length, page: Number(topicsResp.page) || s.page,
+      pageSize: Number(topicsResp.pageSize) || 20 },
+  };
+}
+
 async function loadReplies() {
   const s = st.replies;
   let replies = [];
   let d = { total: 0, page: s.page, pageSize: s.pageSize };
-  if (s.topicId) {
-    const detail = await api('forum/topics/' + encodeURIComponent(s.topicId));
-    const list = Array.isArray(detail.replies) ? detail.replies : [];
-    const tid = pick(detail.topic || {}, ['id'], s.topicId);
-    const tTitle = pick(detail.topic || {}, ['title'], '');
-    replies = list.map((r) => Object.assign({}, r, { topicId: tid, topicTitle: tTitle }));
-    d = { total: replies.length, page: 1, pageSize: Math.max(1, replies.length) };
-  } else {
-    const topicsResp = await api('forum/topics?' + qs({ page: s.page, includeHidden: '1' }));
-    const topics = Array.isArray(topicsResp.topics) ? topicsResp.topics : (Array.isArray(topicsResp.items) ? topicsResp.items : []);
-    const details = await Promise.all(topics.slice(0, 10).map((t) =>
-      api('forum/topics/' + encodeURIComponent(pick(t, ['id'], ''))).catch(() => ({ replies: [] }))));
-    topics.slice(0, 10).forEach((t, i) => {
-      const list = Array.isArray(details[i].replies) ? details[i].replies : [];
-      list.forEach((r) => replies.push(Object.assign({}, r, {
-        topicId: pick(t, ['id'], ''), topicTitle: pick(t, ['title'], ''),
-      })));
-    });
-    d = { total: Number(topicsResp.total) || topics.length, page: Number(topicsResp.page) || s.page, pageSize: Number(topicsResp.pageSize) || 20 };
+  try {
+    // 后端已实现 GET /api/admin/forum/replies（支持 topicId 过滤与分页）
+    d = await api('forum/replies?' + qs({ topicId: s.topicId, page: s.page }));
+    replies = Array.isArray(d.items) ? d.items : [];
+  } catch (e) {
+    if (s.topicId) {
+      const detail = await api('forum/topics/' + encodeURIComponent(s.topicId));
+      const list = Array.isArray(detail.replies) ? detail.replies : [];
+      const tid = pick(detail.topic || {}, ['id'], s.topicId);
+      const tTitle = pick(detail.topic || {}, ['title'], '');
+      replies = list.map((r) => Object.assign({}, r, { topicId: tid, topicTitle: tTitle }));
+      d = { total: replies.length, page: 1, pageSize: Math.max(1, replies.length) };
+    } else {
+      const agg = await aggregateReplies(s);
+      replies = agg.replies;
+      d = agg.d;
+    }
   }
   const rows = replies.map((r) => {
     const id = pick(r, ['id', 'replyId'], '');
@@ -985,11 +1091,37 @@ async function loadReplies() {
   setStatus('replies', '已聚合 ' + fmt(replies.length) + ' 条回复' + (s.topicId ? '（topicId=' + esc(s.topicId) + '）' : ''));
 }
 
+/* 后端 GET moderation/words 返回扁平 string[]，无分类元数据。
+ * 这里用关键词做本地启发式分组，仅用于折叠展示与计数，不参与任何拦截决策。 */
+const WORD_CATEGORY_RULES = [
+  { name: '违法 · 赌博诈骗', markers: ['赌', '博彩', '彩票', '诈骗', '骗', '刷单', '返利', '代刷', '套现'] },
+  { name: '违法 · 毒品', markers: ['毒', '冰毒', '海洛因', '大麻', '鸦片', '罂粟', '麻古'] },
+  { name: '违法 · 色情', markers: ['淫', '嫖', '色情', '裸聊', '涉黄', '约炮', '一夜情', '成人'] },
+  { name: '违法 · 暴恐', markers: ['恐', '暴', '爆炸', '枪', '杀人', '自杀', '自残'] },
+  { name: '辱骂 · 脏话', markers: ['傻', '逼', '妈', '操', '草', '贱', '婊', '残', '废物', '滚', 'tmd', 'nmd', 'wcnm', '死'] },
+];
+
+function classifyBuiltinWord(word) {
+  const w = String(word).toLowerCase();
+  for (const rule of WORD_CATEGORY_RULES) {
+    if (rule.markers.some((m) => w.indexOf(m) >= 0)) return rule.name;
+  }
+  return '其它内置词';
+}
+
 function normalizeBuiltin(builtin) {
   const groups = [];
   if (Array.isArray(builtin)) {
     const plain = builtin.filter((x) => typeof x === 'string');
-    if (plain.length) groups.push({ name: '内置敏感词', words: plain });
+    if (plain.length) {
+      const buckets = new Map();
+      plain.forEach((w) => {
+        const name = classifyBuiltinWord(w);
+        if (!buckets.has(name)) buckets.set(name, []);
+        buckets.get(name).push(w);
+      });
+      buckets.forEach((words, name) => groups.push({ name: name, words: words }));
+    }
     builtin.filter((x) => x && typeof x === 'object').forEach((g) => {
       const w = pick(g, ['words', 'list', 'items'], []);
       groups.push({ name: String(pick(g, ['category', 'name', 'label'], '未分类')), words: (Array.isArray(w) ? w : []).map(String) });
@@ -1206,6 +1338,58 @@ async function loadUsers() {
   }
 }
 
+async function loadAccounts() {
+  const d = await api('accounts');
+  const list = (Array.isArray(d.items) ? d.items : []).map(stripSecrets);
+  st.accounts.items = list;
+  const selfId = String(pick(st.session || {}, ['adminId', 'id'], ''));
+  const selfName = String(pick(st.session || {}, ['operator', 'username'], ''));
+  const rows = list.map((acc) => {
+    const id = String(pick(acc, ['id'], ''));
+    const username = String(pick(acc, ['username'], ''));
+    const display = String(pick(acc, ['displayName', 'display_name'], ''));
+    const role = String(pick(acc, ['role'], ''));
+    const status = String(pick(acc, ['status'], 'active'));
+    const isSelf = (selfId && id === selfId) || (selfName && username === selfName);
+    const base = 'data-id="' + esc(id) + '" data-label="' + esc(display || username) + '" data-self="' + (isSelf ? '1' : '0') + '"';
+    return '<tr><td>' + txt(username) + (isSelf ? ' ' + pill('当前账号', 'blue') : '') + '</td>' +
+      '<td>' + txt(display || '—') + '</td>' +
+      '<td>' + pill(ROLE_LABEL[role] || role || '—', role === 'owner' ? 'red' : (role === 'admin' ? 'blue' : 'gray')) + '</td>' +
+      '<td>' + pill(ACCOUNT_STATUS_LABEL[status] || status || '启用', status === 'active' ? 'green' : 'gray') + '</td>' +
+      '<td>' + timeText(pick(acc, ['lastLoginAt', 'last_login_at'], '')) + '</td>' +
+      '<td>' + timeText(pick(acc, ['createdAt', 'created_at'], '')) + '</td>' +
+      '<td><div class="row-actions">' +
+      '<button class="btn sm ghost" data-act="account-edit" ' + base + '>编辑</button>' +
+      '<button class="btn sm" data-act="account-reset-password" ' + base + '>重置密码</button>' +
+      '<button class="btn sm" data-act="account-toggle" data-status="' + esc(status) + '" ' + base + '>' + (status === 'active' ? '禁用' : '启用') + '</button>' +
+      '<button class="btn sm danger" data-act="account-delete" ' + base + '>删除</button>' +
+      '</div></td></tr>';
+  });
+  const roleOptions = [pick(st.session || {}, ['role'], '') !== 'moderator'
+    ? '<option value="admin">管理员</option>' : '', '<option value="moderator">版主</option>',
+    pick(st.session || {}, ['role'], '') === 'owner' ? '<option value="owner">超级管理员</option>' : ''].join('');
+  const html = tableHtml(['用户名', '显示名', '角色', '状态', '最后登录', '创建时间', '操作'], rows, '暂无管理员账号') +
+    '<h3 style="margin-top:18px">新增管理员账号</h3>' +
+    '<div class="tiers" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-bottom:10px">' +
+    '<div class="field"><label>用户名 <span class="req">*</span></label><input id="accUsername" type="text" autocomplete="off" placeholder="3–32 位字母/数字/下划线/连字符"></div>' +
+    '<div class="field"><label>显示名 <span class="req">*</span></label><input id="accDisplayName" type="text" autocomplete="off" placeholder="界面显示名称"></div>' +
+    '<div class="field"><label>初始密码 <span class="req">*</span></label><input id="accPassword" type="password" autocomplete="new-password" placeholder="至少 8 位"></div>' +
+    '<div class="field"><label>角色 <span class="req">*</span></label><select id="accRole">' + roleOptions + '</select></div>' +
+    '</div>' +
+    '<div class="toolbar"><button class="btn primary" data-act="account-create">创建账号</button>' +
+    '<span class="muted" style="font-size:12px">密码仅在创建时提交一次，不会回显或记录</span></div>';
+  setBody('accounts', html);
+  setStatus('accounts', '共 ' + fmt(Number(d.total) || list.length) + ' 个管理员账号 · 密码不回显、不写入 DOM');
+}
+
+function assertNotSelf(el) {
+  if (el.dataset.self === '1') {
+    toast('不能对当前登录账号执行此操作', 'err');
+    return false;
+  }
+  return true;
+}
+
 async function loadAudit() {
   const s = st.audit;
   const d = await api('audit?' + qs({ action: s.action, page: s.page }));
@@ -1241,28 +1425,54 @@ async function loadWords() {
   setStatus('words', '内置词只读；自定义词保存后写入配置，缓存场景下需重启服务生效');
 }
 
-/* 合规资料字段：只公示已经取得的资质与真实联系渠道。
- * 严禁在此列表加入 ICP 经营许可证 / 网络文化经营许可证 / 视听许可证 /
- * 算法备案号 / 生成式 AI 上线编号 / 400 电话 / 第三方认证徽章等未取得资质。 */
+/* 合规资料字段白名单：只公示已经取得的备案与真实联系渠道。
+ * 严禁在此列表加入任何主体尚未取得的经营许可证、专项许可证、
+ * 备案编号、上线编号、客服短号或第三方认证类字段与展示位：
+ * 渲染空值或未核验数字等同虚假公示，属合规红线。
+ * key 与后端 DEFAULT_COMPLIANCE_CONFIG / setComplianceConfig 完全一致。 */
 const CFIELDS = [
-  { name: 'entityName', label: '运营主体名称', aliases: ['operatorName', 'company', 'entity', 'operator'] },
-  { name: 'uscc', label: '统一社会信用代码', aliases: ['creditCode', 'socialCreditCode', 'unifiedSocialCreditCode'] },
-  { name: 'registeredAddress', label: '注册地址', aliases: ['address', 'regAddress'] },
-  { name: 'icpNumber', label: 'ICP 备案号', aliases: ['icp', 'icpNo', 'icpBeian'] },
-  { name: 'icpUrl', label: 'ICP 备案查询链接', aliases: ['icpLink', 'icpLinkUrl'], type: 'url' },
-  { name: 'policeNumber', label: '公安联网备案号', aliases: ['police', 'gongan', 'policeBeian', 'gonganNumber'] },
-  { name: 'policeUrl', label: '公安备案查询链接', aliases: ['policeLink', 'gonganUrl'], type: 'url' },
-  { name: 'supportEmail', label: '客服邮箱（support）', aliases: ['emailSupport', 'support'], type: 'email' },
-  { name: 'legalEmail', label: '法务/举报邮箱（legal）', aliases: ['emailLegal', 'legal'], type: 'email' },
-  { name: 'privacyEmail', label: '隐私邮箱（privacy）', aliases: ['emailPrivacy', 'privacy'], type: 'email' },
-  { name: 'reportHotline', label: '举报热线', aliases: ['hotline', 'hotlineNumber', 'reportPhone'] },
-  { name: 'reportHotlineUrl', label: '举报热线/入口链接', aliases: ['hotlineUrl', 'reportUrl'], type: 'url' },
-  { name: 'copyrightYear', label: '版权年份', aliases: ['copyright', 'year'] },
-  { name: 'lastVerifiedAt', label: '最近核验日期', aliases: ['verifiedAt', 'lastVerified', 'verifiedDate'] },
+  { name: 'entityName', key: 'operatorName', label: '运营主体名称', aliases: ['entityName', 'company'] },
+  { name: 'uscc', key: 'creditCode', label: '统一社会信用代码', aliases: ['uscc', 'socialCreditCode'] },
+  { name: 'registeredAddress', key: 'address', label: '注册地址', aliases: ['registeredAddress'] },
+  { name: 'icpNumber', key: 'icp', label: 'ICP 备案号', aliases: ['icpNumber', 'icpNo'] },
+  { name: 'icpUrl', key: 'icpUrl', label: 'ICP 备案查询链接' },
+  { name: 'policeNumber', key: 'police', label: '公安联网备案号', aliases: ['policeNumber', 'gongan'] },
+  { name: 'policeUrl', key: 'policeUrl', label: '公安备案查询链接' },
+  { name: 'supportEmail', key: 'emails.support', label: '客服邮箱（support）' },
+  { name: 'legalEmail', key: 'emails.legal', label: '法务/举报邮箱（legal）' },
+  { name: 'privacyEmail', key: 'emails.privacy', label: '隐私邮箱（privacy）' },
+  { name: 'reportHotline', key: 'reportHotline', label: '举报热线' },
+  { name: 'reportHotlineUrl', key: 'reportHotlineUrl', label: '举报热线/入口链接' },
+  { name: 'copyrightYear', key: 'copyrightYear', label: '版权年份' },
+  { name: 'lastVerifiedAt', key: 'lastReviewedAt', label: '最近核验日期', aliases: ['lastVerifiedAt', 'verifiedAt'] },
 ];
 
+function getPath(o, path, fallback) {
+  const empty = fallback === undefined ? '' : fallback;
+  if (!o || typeof o !== 'object') return empty;
+  let cur = o;
+  for (const part of String(path).split('.')) {
+    if (cur === null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, part)) return empty;
+    cur = cur[part];
+  }
+  return (cur === null || cur === undefined || cur === '') ? empty : cur;
+}
+
+function setPath(o, path, value) {
+  const parts = String(path).split('.');
+  let cur = o;
+  parts.forEach((part, i) => {
+    if (i === parts.length - 1) cur[part] = value;
+    else {
+      if (!cur[part] || typeof cur[part] !== 'object') cur[part] = {};
+      cur = cur[part];
+    }
+  });
+}
+
 function complianceValue(o, f) {
-  return pick(o, [f.name].concat(f.aliases || []), '');
+  const direct = getPath(o, f.key, '');
+  return direct !== '' ? direct : pick(o, [f.name].concat(f.aliases || []), '');
 }
 
 async function loadCompliance() {
@@ -1511,8 +1721,17 @@ async function handleAction(act, el) {
       const btn = document.getElementById('modalOk');
       if (!modalState.onOk) { closeModal(); return; }
       if (btn) btn.disabled = true;
-      try { await modalState.onOk(); }
-      catch (e) { setModalError(e && e.message ? e.message : '操作失败'); if (btn) btn.disabled = false; toast(e && e.message ? e.message : '操作失败', 'err'); }
+      try {
+        await modalState.onOk();
+        // 表单校验失败时 onOk 会直接 return（不抛异常），此时必须恢复按钮，
+        // 否则用户改正输入后无法再次提交。
+        if (btn && document.getElementById('modalOk') === btn) btn.disabled = false;
+      } catch (e) {
+        const msg = e && e.message ? e.message : '操作失败';
+        setModalError(msg);
+        if (btn && document.getElementById('modalOk') === btn) btn.disabled = false;
+        toast(msg, 'err');
+      }
       return;
     }
     case 'topic-view':
@@ -1644,7 +1863,8 @@ async function handleAction(act, el) {
     case 'compliance-save': {
       const payload = {};
       document.querySelectorAll('#complianceForm [data-cf]').forEach((input) => {
-        payload[input.dataset.cf] = String(input.value || '').trim();
+        const field = CFIELDS.find((f) => f.name === input.dataset.cf);
+        if (field) setPath(payload, field.key, String(input.value || '').trim());
       });
       await api('compliance', { method: 'PUT', body: payload });
       toast('合规资料已保存', 'ok');
@@ -1658,6 +1878,89 @@ async function handleAction(act, el) {
       await api('announcements', { method: 'POST', body: { title: title, body: body } });
       toast('公告已发布', 'ok');
       await loadSection('announcements');
+      return;
+    }
+    case 'account-create': {
+      const username = String((document.getElementById('accUsername') || {}).value || '').trim();
+      const displayName = String((document.getElementById('accDisplayName') || {}).value || '').trim();
+      const password = String((document.getElementById('accPassword') || {}).value || '');
+      const role = String((document.getElementById('accRole') || {}).value || 'moderator');
+      if (!/^[A-Za-z0-9_-]{3,32}$/.test(username)) { toast('用户名需为 3–32 位字母、数字、下划线或连字符', 'err'); return; }
+      if (password.length < 8) { toast('初始密码至少 8 位', 'err'); return; }
+      if (!displayName) { toast('请填写显示名', 'err'); return; }
+      await api('accounts', { method: 'POST', body: { username: username, password: password, displayName: displayName, role: role } });
+      const pw = document.getElementById('accPassword'); if (pw) pw.value = '';
+      toast('管理员账号已创建', 'ok');
+      await loadSection('accounts');
+      return;
+    }
+    case 'account-edit': {
+      const role = String(pick(st.session || {}, ['role'], ''));
+      const roleOpts = [{ value: 'admin', label: '管理员' }, { value: 'moderator', label: '版主' }];
+      if (role === 'owner') roleOpts.unshift({ value: 'owner', label: '超级管理员' });
+      const isSelf = el.dataset.self === '1';
+      const fields = [
+        { name: 'displayName', label: '显示名', type: 'text', required: true, value: label },
+        { name: 'role', label: '角色', type: 'select', options: roleOpts },
+      ];
+      if (!isSelf) fields.push({ name: 'status', label: '状态', type: 'select',
+        options: [{ value: 'active', label: '启用' }, { value: 'disabled', label: '禁用' }] });
+      openForm({
+        title: '编辑管理员账号 · ' + label,
+        note: isSelf ? '当前登录账号不能禁用，因此不显示状态字段。' : '保存后即刻生效。',
+        submitText: '保存修改',
+        fields: fields,
+        onSubmit: async (v) => {
+          const body = { displayName: v.displayName, role: v.role };
+          if (!isSelf) body.status = v.status;
+          await api('accounts/' + encodeURIComponent(id) + '/update', { method: 'POST', body: body });
+          toast('账号信息已更新', 'ok');
+          await loadSection('accounts');
+        },
+      });
+      return;
+    }
+    case 'account-reset-password': {
+      openForm({
+        title: '重置密码 · ' + label,
+        note: '新密码只提交一次，不在页面回显、不写入日志。请通过安全渠道告知本人。',
+        submitText: '确认重置',
+        fields: [{ name: 'password', label: '新密码', type: 'password', required: true, placeholder: '至少 8 位',
+          help: '不要使用与其它站点相同的密码；服务端仅保存哈希。',
+          validate: (v) => (v && v.length >= 8 ? '' : '密码至少 8 位') }],
+        onSubmit: async (v) => {
+          await api('accounts/' + encodeURIComponent(id) + '/reset-password', { method: 'POST', body: { password: v.password } });
+          const pw = document.getElementById('f_password'); if (pw) pw.value = '';
+          toast('密码已重置', 'ok');
+          await loadSection('accounts');
+        },
+      });
+      return;
+    }
+    case 'account-toggle': {
+      if (!assertNotSelf(el)) return;
+      const current = String(el.dataset.status || '');
+      const target = current === 'active' ? 'disabled' : 'active';
+      const verb = target === 'disabled' ? '禁用' : '启用';
+      const apply = async () => {
+        await api('accounts/' + encodeURIComponent(id) + '/update', { method: 'POST', body: { status: target } });
+        toast('账号已' + verb, 'ok');
+        await loadSection('accounts');
+      };
+      if (target === 'disabled') {
+        confirmStep('二次确认 · 禁用管理员账号', '即将禁用「' + String(label || id).slice(0, 60) + '」，该账号将无法登录后台。请确认这是授权操作。', apply);
+      } else {
+        await apply();
+      }
+      return;
+    }
+    case 'account-delete': {
+      if (!assertNotSelf(el)) return;
+      confirmStep('二次确认 · 删除管理员账号', '即将永久删除「' + String(label || id).slice(0, 60) + '」。此操作不可撤销；当前登录账号不能被删除。请确认这是授权操作。', async () => {
+        await api('accounts/' + encodeURIComponent(id) + '/delete', { method: 'POST' });
+        toast('管理员账号已删除', 'ok');
+        await loadSection('accounts');
+      });
       return;
     }
     case 'audit-export': {
@@ -1727,7 +2030,7 @@ document.getElementById('modal').addEventListener('click', (ev) => {
 });
 
 document.getElementById('logout').onclick = async () => {
-  try { await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' }); }
+  try { await fetch(withToken('/api/admin/logout'), { method: 'POST', credentials: 'same-origin' }); }
   catch { /* 即使请求失败也回到登录页 */ }
   location.href = '/admin';
 };
@@ -1738,7 +2041,7 @@ document.getElementById('logout').onclick = async () => {
 
 async function load() {
   try {
-    const r = await fetch('/api/admin/stats', { credentials: 'same-origin' });
+    const r = await fetch(withToken('/api/admin/stats'), { credentials: 'same-origin' });
     if (r.status === 401) { location.href = '/admin'; return; }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
@@ -1861,7 +2164,7 @@ function startPolling() {
 }
 
 function connectStream() {
-  const es = new EventSource('/api/admin/stream', { withCredentials: true });
+  const es = new EventSource(withToken('/api/admin/stream'), { withCredentials: true });
   es.onmessage = (ev) => {
     try { setLive('on', '● 实时'); render(JSON.parse(ev.data)); setStatus('dashboard', ''); } catch {}
   };
@@ -1875,6 +2178,7 @@ function connectStream() {
 /* ----------------- 启动 ----------------- */
 const initialKey = (location.hash || '').replace(/^#/, '');
 activate(SECTION_LOADERS[initialKey] ? initialKey : 'dashboard');
+loadSession();   // 会话与角色能力：顶栏身份 + 账号版块可见性
 connectStream();
 </script>
 </body>
