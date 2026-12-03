@@ -288,6 +288,74 @@ async function migrate() {
   );
   // 资讯富媒体：cover 单图（列表缩略）+ media（JSON 数组，详情页的图片/视频）
   await pool.query('ALTER TABLE news ADD COLUMN IF NOT EXISTS media TEXT');
+
+  /* ---------------- 管理员后台：合规工单 / 审计 / 权限 / 软删除 / 公告 / 合规配置 ----------------
+   * 全部使用 CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS，重复部署、旧库升级均安全。
+   * reports / audit_log 以 data JSONB 存完整对象，另外冗余少量标量列只用于筛选与排序，
+   * 这样 SQL 与 JSON 两种模式对外返回的对象结构完全一致。
+   */
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS reports (
+      id          TEXT PRIMARY KEY,
+      type        TEXT NOT NULL DEFAULT 'other',
+      status      TEXT NOT NULL DEFAULT 'pending',
+      target_type TEXT NOT NULL DEFAULT 'topic',
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      data        JSONB NOT NULL
+    )
+  `);
+  await pool.query('CREATE INDEX IF NOT EXISTS reports_created ON reports (created_at DESC)');
+  await pool.query('CREATE INDEX IF NOT EXISTS reports_status ON reports (status)');
+  await pool.query('CREATE INDEX IF NOT EXISTS reports_type ON reports (type)');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id     TEXT PRIMARY KEY,
+      "at"   TIMESTAMPTZ NOT NULL DEFAULT now(),
+      action TEXT NOT NULL DEFAULT '',
+      actor  TEXT,
+      data   JSONB NOT NULL
+    )
+  `);
+  await pool.query('CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log ("at" DESC)');
+  await pool.query('CREATE INDEX IF NOT EXISTS audit_log_action ON audit_log (action)');
+
+  // 用户封禁 / 限权：旧库补列，DEFAULT 'active' 保证历史用户完全不受影响。
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active'`);
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS status_until TIMESTAMPTZ');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS status_reason TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMPTZ');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS status_updated_by TEXT');
+
+  // 内容软删除：status 列供查询过滤；moderation JSONB 保存处置元数据（含原文快照相关字段）。
+  // 绝不物理删除：被隐藏的帖子 / 回复与其正文仍留在表中，供复核与监管举证。
+  await pool.query(`ALTER TABLE forum_topics ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'visible'`);
+  await pool.query(`ALTER TABLE forum_topics ADD COLUMN IF NOT EXISTS moderation JSONB NOT NULL DEFAULT '{}'::jsonb`);
+  await pool.query(`ALTER TABLE forum_replies ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'visible'`);
+  await pool.query(`ALTER TABLE forum_replies ADD COLUMN IF NOT EXISTS moderation JSONB NOT NULL DEFAULT '{}'::jsonb`);
+  await pool.query('CREATE INDEX IF NOT EXISTS forum_topics_status ON forum_topics (status)');
+  await pool.query('CREATE INDEX IF NOT EXISTS forum_replies_status ON forum_replies (status)');
+
+  // 公告单独成表：news 表由 newsBot 自动抓取写入且没有 type/author/created_at 列，
+  // 混入会污染公共资讯流；独立存储既满足「不与资讯混排」，也不改动现有 news 行为。
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS announcements (
+      id         TEXT PRIMARY KEY,
+      title      TEXT NOT NULL,
+      body       TEXT NOT NULL DEFAULT '',
+      author     TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  await pool.query('CREATE INDEX IF NOT EXISTS announcements_created ON announcements (created_at DESC)');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS compliance_config (
+      id         INT PRIMARY KEY,
+      data       JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
 }
 
 /** 把 news.media 的 JSON 文本安全解析为数组 */
@@ -318,6 +386,14 @@ const ORDERS_FILE = path.join(PAY_DIR, 'orders.json');
 const PAY_NOTIFICATIONS_FILE = path.join(PAY_DIR, 'notifications.json');
 const ENTITLEMENTS_FILE = path.join(PAY_DIR, 'entitlements.json');
 
+/* 管理员后台（合规工单 / 审计日志 / 公告 / 合规配置）的 JSON 回退目录。
+ * 导出以便看板/路由层在必要时直接定位文件；业务代码一律走下面导出的 async 函数。 */
+export const MODERATION_DIR = path.join(ROOT, '.cache', 'moderation');
+export const REPORTS_FILE = path.join(MODERATION_DIR, 'reports.json');
+export const AUDIT_FILE = path.join(MODERATION_DIR, 'audit.jsonl');
+export const ANNOUNCEMENTS_FILE = path.join(MODERATION_DIR, 'announcements.json');
+export const COMPLIANCE_FILE = path.join(MODERATION_DIR, 'compliance.json');
+
 function ensureJsonDirs() {
   try {
     fs.mkdirSync(USERS_DIR, { recursive: true });
@@ -328,6 +404,7 @@ function ensureJsonDirs() {
     fs.mkdirSync(FORUM_DIR, { recursive: true });
     fs.mkdirSync(NEWS_DIR, { recursive: true });
     fs.mkdirSync(PAY_DIR, { recursive: true });
+    fs.mkdirSync(MODERATION_DIR, { recursive: true });
   } catch {
     /* ignore */
   }
@@ -1109,16 +1186,80 @@ function withTopicAuthor(t) {
 const FORUM_TOPIC_CATS = ['chat', 'help', 'show'];
 
 /**
+ * 兼容两种 includeHidden 传法：布尔 true / { includeHidden: true } / options 对象。
+ * 后台管理端需要看到被隐藏内容，公共端一律默认过滤。
+ * @param {...any} values
+ * @returns {boolean}
+ */
+function resolveIncludeHidden(...values) {
+  return values.some(
+    (v) => v === true || (v !== null && typeof v === 'object' && v.includeHidden === true)
+  );
+}
+
+/** 把 SQL 的 moderation JSONB 还原为与 JSON 模式同名的软删除字段。 */
+function moderationFields(value) {
+  const moderation = jsonbObject(value);
+  return { status: moderation.status || 'visible', ...moderation };
+}
+
+/** SQL 行 → 主题对象（含软删除字段，两种模式返回结构一致）。 */
+function topicRowToObject(row) {
+  return {
+    id: Number(row.id),
+    uid: row.uid,
+    username: row.username || '匿名',
+    title: row.title,
+    body: row.body,
+    category: row.category,
+    media: parseJsonField(row.media),
+    location: parseJsonField(row.location),
+    replyCount: Number(row.reply_count || 0),
+    createdAt: iso(row.created_at),
+    ...moderationFields(row.moderation),
+  };
+}
+
+/** SQL 行 → 回复对象（含软删除字段，两种模式返回结构一致）。 */
+function replyRowToObject(row) {
+  return {
+    id: Number(row.id),
+    topicId: Number(row.topic_id || row.topicId || 0),
+    uid: row.uid,
+    username: row.username || '匿名',
+    body: row.body,
+    location: parseJsonField(row.location),
+    createdAt: iso(row.created_at),
+    ...moderationFields(row.moderation),
+  };
+}
+
+/**
  * 论坛主题列表（按 created_at DESC），附带作者用户名。
- * @param {{category?:string, page?:number, pageSize?:number}} opts
+ *
+ * 默认过滤 status === 'hidden' 的软删除内容；后台传 includeHidden: true
+ * （或第二个位置参数 true / { includeHidden: true }）可查看全部。
+ * 原签名 listTopics({ category, page, pageSize }) 完全兼容。
+ *
+ * @param {{category?:string, page?:number, pageSize?:number, includeHidden?:boolean}} opts
+ * @param {boolean|{includeHidden?:boolean}} [includeHiddenArg]
  * @returns {Promise<{total:number, page:number, pageSize:number, topics:object[]}>}
  */
-export async function listTopics({ category, page = 1, pageSize = 20 } = {}) {
+export async function listTopics(opts = {}, includeHiddenArg = undefined) {
+  const options = opts && typeof opts === 'object' ? opts : {};
+  const { category, page = 1, pageSize = 20, includeHidden = false } = options;
+  const showHidden = resolveIncludeHidden(includeHidden, includeHiddenArg, options);
   const safePage = Math.max(1, Number(page) || 1);
   const safeSize = Math.min(100, Math.max(1, Number(pageSize) || 20));
   if (dbMode === 'sql') {
-    const where = category ? 'WHERE t.category=$1' : '';
-    const params = category ? [String(category)] : [];
+    const clauses = [];
+    const params = [];
+    if (category) {
+      params.push(String(category));
+      clauses.push(`t.category=$${params.length}`);
+    }
+    if (!showHidden) clauses.push(`COALESCE(t.status, 'visible') <> 'hidden'`);
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const countR = await pool.query(
       `SELECT COUNT(*)::int AS c FROM forum_topics t ${where}`,
       params
@@ -1126,30 +1267,23 @@ export async function listTopics({ category, page = 1, pageSize = 20 } = {}) {
     const total = countR.rows[0].c;
     const offset = (safePage - 1) * safeSize;
     const rows = await pool.query(
-      `SELECT t.id, t.uid, t.title, t.body, t.category, t.media, t.location, t.reply_count, t.created_at, u.username
+      `SELECT t.id, t.uid, t.title, t.body, t.category, t.media, t.location,
+              t.reply_count, t.created_at, t.status, t.moderation, u.username
        FROM forum_topics t LEFT JOIN users u ON u.id = t.uid
        ${where}
        ORDER BY t.created_at DESC
        LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, safeSize, offset]
     );
-    const topics = rows.rows.map((r) => ({
-      id: Number(r.id),
-      uid: r.uid,
-      username: r.username || '匿名',
-      title: r.title,
-      body: r.body,
-      category: r.category,
-      media: parseJsonField(r.media),
-      location: parseJsonField(r.location),
-      replyCount: Number(r.reply_count || 0),
-      createdAt: iso(r.created_at),
-    }));
-    return { total, page: safePage, pageSize: safeSize, topics };
+    return { total, page: safePage, pageSize: safeSize, topics: rows.rows.map(topicRowToObject) };
   }
   // JSON 模式
   const all = readForumTopicsJson();
-  const filtered = category ? all.filter((t) => t.category === category) : all;
+  const filtered = all.filter(
+    (t) =>
+      (!category || t.category === category) &&
+      (showHidden || t.status !== 'hidden')
+  );
   const sorted = filtered
     .slice()
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -1158,7 +1292,7 @@ export async function listTopics({ category, page = 1, pageSize = 20 } = {}) {
   const topics = await Promise.all(
     sorted.slice(start, start + safeSize).map(async (t) => {
       const user = await findUserById(t.uid);
-      return { ...t, username: user?.username || '匿名' };
+      return { ...t, status: t.status || 'visible', username: user?.username || '匿名' };
     })
   );
   return { total, page: safePage, pageSize: safeSize, topics };
@@ -1238,6 +1372,7 @@ export async function createTopic({ uid, title, body, category = 'chat', media, 
       location: parseJsonField(row.location),
       replyCount: Number(row.reply_count || 0),
       createdAt: iso(row.created_at),
+      status: 'visible',
     };
   }
   const topics = readForumTopicsJson();
@@ -1256,87 +1391,74 @@ export async function createTopic({ uid, title, body, category = 'chat', media, 
   topics.unshift(topic);
   writeForumTopicsJson(topics);
   const user = await findUserById(uid);
-  return { ...topic, username: user?.username || '匿名' };
+  return { ...topic, username: user?.username || '匿名', status: 'visible' };
 }
 
 /**
  * 取单个主题详情 + 其下所有回复（按 created_at ASC）。
+ *
+ * 默认：隐藏主题返回 null，隐藏回复不出现在 replies 中；
+ * 后台传 getTopic(id, true) / getTopic(id, { includeHidden: true }) 可查看全部。
+ * 原签名 getTopic(id) 完全兼容。
+ *
  * @param {number|string} id
+ * @param {boolean|{includeHidden?:boolean}} [opts]
  * @returns {Promise<object|null>}
  */
-export async function getTopic(id) {
+export async function getTopic(id, opts = {}) {
   id = Number(id);
   if (!id) return null;
+  const showHidden = resolveIncludeHidden(opts);
   if (dbMode === 'sql') {
     const tr = await pool.query(
-      `SELECT t.id, t.uid, t.title, t.body, t.category, t.media, t.location, t.reply_count, t.created_at, u.username
+      `SELECT t.id, t.uid, t.title, t.body, t.category, t.media, t.location,
+              t.reply_count, t.created_at, t.status, t.moderation, u.username
        FROM forum_topics t LEFT JOIN users u ON u.id = t.uid
        WHERE t.id=$1`,
       [id]
     );
     const trow = tr.rows[0];
     if (!trow) return null;
+    if (!showHidden && (trow.status || 'visible') === 'hidden') return null;
+    const replyWhere = showHidden
+      ? 'WHERE r.topic_id=$1'
+      : `WHERE r.topic_id=$1 AND COALESCE(r.status, 'visible') <> 'hidden'`;
     const rr = await pool.query(
-      `SELECT r.id, r.topic_id, r.uid, r.body, r.location, r.created_at, u.username
+      `SELECT r.id, r.topic_id, r.uid, r.body, r.location, r.created_at,
+              r.status, r.moderation, u.username
        FROM forum_replies r LEFT JOIN users u ON u.id = r.uid
-       WHERE r.topic_id=$1 ORDER BY r.created_at ASC`,
+       ${replyWhere} ORDER BY r.created_at ASC`,
       [id]
     );
-    const replies = rr.rows.map((r) => ({
-      id: Number(r.id),
-      topicId: Number(r.topic_id),
-      uid: r.uid,
-      username: r.username || '匿名',
-      body: r.body,
-      location: parseJsonField(r.location),
-      createdAt: iso(r.created_at),
-    }));
-    return {
-      id: Number(trow.id),
-      uid: trow.uid,
-      username: trow.username || '匿名',
-      title: trow.title,
-      body: trow.body,
-      category: trow.category,
-      media: parseJsonField(trow.media),
-      location: parseJsonField(trow.location),
-      replyCount: Number(trow.reply_count || 0),
-      createdAt: iso(trow.created_at),
-      replies,
-    };
+    const replies = rr.rows.map(replyRowToObject);
+    return { ...topicRowToObject(trow), replies };
   }
   const topics = readForumTopicsJson();
   const raw = topics.find((t) => Number(t.id) === id);
   if (!raw) return null;
+  if (!showHidden && raw.status === 'hidden') return null;
   const user = await findUserById(raw.uid);
   const repliesRaw = readForumRepliesJson()
     .filter((r) => Number(r.topicId) === id)
+    .filter((r) => showHidden || r.status !== 'hidden')
     .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   const replies = await Promise.all(
     repliesRaw.map(async (r) => {
       const ru = await findUserById(r.uid);
       return {
-        id: r.id,
-        topicId: r.topicId,
-        uid: r.uid,
+        ...r,
         username: ru?.username || '匿名',
-        body: r.body,
         location: r.location || null,
-        createdAt: r.createdAt,
+        status: r.status || 'visible',
       };
     })
   );
   return {
-    id: raw.id,
-    uid: raw.uid,
+    ...raw,
     username: user?.username || '匿名',
-    title: raw.title,
-    body: raw.body,
-    category: raw.category,
-    media: raw.media,
     location: raw.location,
+    status: raw.status || 'visible',
     replyCount: raw.replyCount || 0,
-    createdAt: raw.createdAt,
     replies,
   };
 }
@@ -1376,6 +1498,7 @@ export async function createReply({ uid, topicId, body, location } = {}) {
       body: row.body,
       location: parseJsonField(row.location),
       createdAt: iso(row.created_at),
+      status: 'visible',
     };
   }
   const topics = readForumTopicsJson();
@@ -1396,7 +1519,7 @@ export async function createReply({ uid, topicId, body, location } = {}) {
   topic.replyCount = (topic.replyCount || 0) + 1;
   writeForumTopicsJson(topics);
   const user = await findUserById(uid);
-  return { ...reply, username: user?.username || '匿名' };
+  return { ...reply, username: user?.username || '匿名', status: 'visible' };
 }
 
 /**
@@ -2136,4 +2259,1061 @@ export async function refundQuota(uid, kind, amount = 1, source = 'plan') {
   rec.used[bucket] = Math.max(0, Number(rec.used[bucket] || 0) - n);
   rec.updatedAt = new Date().toISOString();
   writePayJson(ENTITLEMENTS_FILE, list);
+}
+
+/* ========================================================================== *
+ * 管理员后台数据层
+ *   合规工单(reports) / 操作审计(audit) / 用户权限(users) /
+ *   内容软删除(forum_topics|forum_replies) / 公告(announcements) /
+ *   合规资料配置(compliance)
+ *
+ * 与文件其余部分一致：所有对外函数均为 async；dbMode === 'sql' 走 PostgreSQL，
+ * 否则走 .cache/moderation 下的 JSON / JSONL。两种模式返回的对象结构完全一致，
+ * 所有 JSON 写入统一 fs.writeFileSync(..., { mode: 0o600 })。
+ * ========================================================================== */
+
+/* ------------------------- 通用工具 ------------------------- */
+
+const REPORT_TYPES = ['content', 'copyright', 'minor', 'other'];
+const REPORT_TARGET_TYPES = ['topic', 'reply', 'user', 'plan'];
+const REPORT_STATUSES = ['pending', 'processing', 'resolved', 'rejected', 'appealed', 'restored'];
+
+/** 紧急举报分类：与 src/ui/reportModal.js 的 URGENT_CATEGORIES 保持一致；type=minor 一律紧急。 */
+const URGENT_REPORT_CATEGORIES = new Set([
+  '涉违法信息', '淫秽色情', '暴力恐怖', '涉未成年人有害信息',
+]);
+
+/**
+ * 按分类推导优先级与 SLA 到期时间。
+ * 对外承诺：紧急 24 小时内核实，普通 3 个工作日完成初核（跳过周六周日）。
+ * 显式传入的 priority / slaDueAt 不会被覆盖，便于后台手工指定。
+ */
+function reportSla({ type, category } = {}, at = new Date()) {
+  const urgent = type === 'minor'
+    || URGENT_REPORT_CATEGORIES.has(String(category || '').trim());
+  if (urgent) {
+    return {
+      priority: 'urgent',
+      slaDueAt: new Date(at.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+    };
+  }
+  const due = new Date(at);
+  let left = 3;
+  while (left > 0) {
+    due.setUTCDate(due.getUTCDate() + 1);
+    const day = due.getUTCDay();
+    if (day !== 0 && day !== 6) left -= 1;
+  }
+  return { priority: 'normal', slaDueAt: due.toISOString() };
+}
+const USER_STATUSES = ['active', 'restricted', 'banned'];
+
+/** 生成带前缀的唯一字符串 id（SQL 与 JSON 模式统一使用字符串 id）。 */
+function newId(prefix) {
+  return `${prefix}-${crypto.randomUUID()}`;
+}
+
+/** 深拷贝纯 JSON 数据（审计快照用，避免调用方拿到引用后被后续写入污染）。 */
+function deepClone(value) {
+  if (value === null || value === undefined) return value;
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return value;
+  }
+}
+
+/** 把 pg 的 JSONB（对象或字符串）安全解析成普通对象。 */
+function jsonbObject(value) {
+  const parsed = parseJsonField(value);
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+}
+
+/** 安全读取整表 JSON 数组：文件缺失 / 损坏时返回空数组。 */
+function readModerationArray(file) {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 安全读取单对象 JSON：文件缺失 / 损坏时返回 null。 */
+function readModerationObject(file) {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 统一以 0600 写 JSON 文件（目录不存在时自动创建）。 */
+function writeModerationFile(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value, null, 2), { mode: 0o600 });
+}
+
+/** 页码 / 每页条数归一化（pageSize 上限 100，与 listTopics 一致）。 */
+function pageOf(page, pageSize) {
+  return {
+    page: Math.max(1, Number(page) || 1),
+    pageSize: Math.min(100, Math.max(1, Number(pageSize) || 20)),
+  };
+}
+
+/** 对已排序数组做内存分页。 */
+function paginate(items, page, pageSize) {
+  const p = pageOf(page, pageSize);
+  const start = (p.page - 1) * p.pageSize;
+  return {
+    total: items.length,
+    page: p.page,
+    pageSize: p.pageSize,
+    items: items.slice(start, start + p.pageSize),
+  };
+}
+
+/** 按字符串字段降序排序（ISO 时间字符串可直接字典序比较）。 */
+function sortDesc(items, key) {
+  return items
+    .slice()
+    .sort((a, b) => String(b?.[key] || '').localeCompare(String(a?.[key] || '')));
+}
+
+/** 手机号脱敏：保留前 3 后 4，中间固定 ****；过短号码整体打码。 */
+function maskPhone(phone) {
+  const s = String(phone || '');
+  if (!s) return null;
+  if (s.length < 7) return '****';
+  return `${s.slice(0, 3)}****${s.slice(-4)}`;
+}
+
+/** 枚举取值：合法则用，否则回落默认值（不抛错，避免后台脏数据写坏库）。 */
+function pickEnum(value, allowed, fallback) {
+  const v = String(value || '').trim();
+  return allowed.includes(v) ? v : fallback;
+}
+
+/* ------------------------- 1) 举报 / 投诉工单 ------------------------- */
+
+/** 时间线条目的字段规范化。 */
+function normalizeTimelineEntry(entry = {}, fallbackAt = '') {
+  const t = entry && typeof entry === 'object' ? entry : {};
+  return {
+    at: String(t.at || fallbackAt),
+    actor: String(t.actor || ''),
+    action: String(t.action || ''),
+    note: String(t.note || ''),
+  };
+}
+
+/**
+ * 把任意输入补齐成完整工单对象（所有字段必有值）。
+ * 读取历史数据时同样调用它，再覆盖原始数据以保留调用方 patch 追加的自定义字段。
+ * @param {object} data
+ * @param {string} now ISO 时间
+ * @returns {object}
+ */
+function normalizeReport(data = {}, now = new Date().toISOString()) {
+  const input = data && typeof data === 'object' ? data : {};
+  const snapshot = input.targetSnapshot && typeof input.targetSnapshot === 'object'
+    ? input.targetSnapshot
+    : {};
+  const resolution = input.resolution && typeof input.resolution === 'object'
+    ? input.resolution
+    : null;
+  const appeal = input.appeal && typeof input.appeal === 'object' ? input.appeal : null;
+  return {
+    id: String(input.id || newId('rp')),
+    type: pickEnum(input.type, REPORT_TYPES, 'other'),
+    targetType: pickEnum(input.targetType, REPORT_TARGET_TYPES, 'topic'),
+    targetId: String(input.targetId || ''),
+    // 原文快照：内容被处置 / 作者自删后仍可举证，字段固定四个。
+    targetSnapshot: {
+      title: String(snapshot.title || ''),
+      body: String(snapshot.body || ''),
+      username: String(snapshot.username || ''),
+      createdAt: String(snapshot.createdAt || ''),
+    },
+    reporterUid: input.reporterUid == null ? null : String(input.reporterUid),
+    contact: String(input.contact || ''),
+    category: String(input.category || ''),
+    detail: String(input.detail || ''),
+    evidence: Array.isArray(input.evidence)
+      ? input.evidence.map((e) => String(e || ''))
+      : [],
+    status: pickEnum(input.status, REPORT_STATUSES, 'pending'),
+    priority: input.priority === 'urgent' ? 'urgent' : 'normal',
+    slaDueAt: input.slaDueAt || null,
+    createdAt: String(input.createdAt || now),
+    acknowledgedAt: input.acknowledgedAt || null,
+    resolvedAt: input.resolvedAt || null,
+    assignee: input.assignee == null ? null : String(input.assignee),
+    resolution: resolution
+      ? {
+          action: String(resolution.action || ''),
+          note: String(resolution.note || ''),
+          basis: String(resolution.basis || ''),
+          reportedToAuthority: Boolean(resolution.reportedToAuthority),
+          notifyUser: Boolean(resolution.notifyUser),
+        }
+      : null,
+    appeal: appeal
+      ? {
+          submittedAt: String(appeal.submittedAt || ''),
+          reason: String(appeal.reason || ''),
+          reviewedAt: appeal.reviewedAt || null,
+          result: String(appeal.result || ''),
+          reviewNote: String(appeal.reviewNote || ''),
+        }
+      : null,
+    timeline: Array.isArray(input.timeline)
+      ? input.timeline.map((t) => normalizeTimelineEntry(t, now))
+      : [],
+  };
+}
+
+/** 从持久化数据还原工单：补默认值，同时保留 patch 追加的自定义字段。 */
+function reportFromStorage(stored) {
+  const clean = deepClone(stored);
+  return { ...normalizeReport(clean), ...clean };
+}
+
+/** 浅合并 patch；timeline 特殊处理为「追加」而非覆盖。 */
+function applyReportPatch(current, patch, timeline) {
+  const next = {
+    ...current,
+    ...patch,
+    id: current.id,
+    createdAt: current.createdAt,
+  };
+  if (timeline !== undefined) {
+    const additions = Array.isArray(timeline) ? timeline : [timeline];
+    const at = new Date().toISOString();
+    next.timeline = [
+      ...(Array.isArray(current.timeline) ? current.timeline : []),
+      ...additions.map((t) => normalizeTimelineEntry(t, at)),
+    ];
+  }
+  return next;
+}
+
+/**
+ * 创建举报 / 投诉工单。
+ * 自动补 id、createdAt、status='pending' 与 timeline 首条「举报已提交」。
+ * @param {object} data
+ * @returns {Promise<object>} report
+ */
+export async function createReport(data = {}) {
+  const input = data && typeof data === 'object' ? data : {};
+  const now = new Date().toISOString();
+  const report = normalizeReport(input, now);
+  /* 公开举报入口不传 priority/slaDueAt，这里按分类补上；
+   * 后台手工录单若显式指定则以上送值为准。 */
+  const derived = reportSla({ type: report.type, category: report.category }, new Date(now));
+  if (input.priority !== 'urgent' && input.priority !== 'normal') {
+    report.priority = derived.priority;
+  }
+  if (!input.slaDueAt) report.slaDueAt = derived.slaDueAt;
+  report.id = input.id ? String(input.id) : newId('rp');
+  report.createdAt = now;
+  report.status = 'pending';
+  const extraTimeline = Array.isArray(input.timeline) ? deepClone(input.timeline) : [];
+  report.timeline = [
+    {
+      at: now,
+      actor: String(input.reporterUid || 'anonymous'),
+      action: 'created',
+      note: '举报已提交',
+    },
+    ...extraTimeline.map((t) => normalizeTimelineEntry(t, now)),
+  ];
+  if (dbMode === 'sql') {
+    await pool.query(
+      `INSERT INTO reports (id, type, status, target_type, created_at, data)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        report.id,
+        report.type,
+        report.status,
+        report.targetType,
+        report.createdAt,
+        JSON.stringify(report),
+      ]
+    );
+  } else {
+    const list = readModerationArray(REPORTS_FILE);
+    list.push(report);
+    writeModerationFile(REPORTS_FILE, list);
+  }
+  return report;
+}
+
+/**
+ * 按 id 取单个工单。
+ * @param {string} id
+ * @returns {Promise<object|null>}
+ */
+export async function getReport(id) {
+  const rid = String(id || '');
+  if (!rid) return null;
+  if (dbMode === 'sql') {
+    const r = await pool.query('SELECT data FROM reports WHERE id=$1', [rid]);
+    return r.rowCount ? reportFromStorage(jsonbObject(r.rows[0].data)) : null;
+  }
+  const found = readModerationArray(REPORTS_FILE).find((x) => String(x.id) === rid);
+  return found ? reportFromStorage(found) : null;
+}
+
+/**
+ * 工单列表：createdAt DESC，支持 status / type 精确筛选与分页。
+ * @param {{status?:string, type?:string, page?:number, pageSize?:number}} opts
+ * @returns {Promise<{total:number, page:number, pageSize:number, items:object[]}>}
+ */
+export async function listReports({ status, type, page = 1, pageSize = 20 } = {}) {
+  const p = pageOf(page, pageSize);
+  const statusFilter = status ? String(status) : '';
+  const typeFilter = type ? String(type) : '';
+  if (dbMode === 'sql') {
+    const clauses = [];
+    const params = [];
+    if (statusFilter) {
+      params.push(statusFilter);
+      clauses.push(`status=$${params.length}`);
+    }
+    if (typeFilter) {
+      params.push(typeFilter);
+      clauses.push(`type=$${params.length}`);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const countR = await pool.query(
+      `SELECT COUNT(*)::int AS c FROM reports ${where}`,
+      params
+    );
+    const limitAt = params.length + 1;
+    const offsetAt = params.length + 2;
+    const r = await pool.query(
+      `SELECT data FROM reports ${where}
+       ORDER BY created_at DESC LIMIT $${limitAt} OFFSET $${offsetAt}`,
+      [...params, p.pageSize, (p.page - 1) * p.pageSize]
+    );
+    return {
+      total: countR.rows[0].c,
+      page: p.page,
+      pageSize: p.pageSize,
+      items: r.rows.map((row) => reportFromStorage(jsonbObject(row.data))),
+    };
+  }
+  let all = readModerationArray(REPORTS_FILE).map(reportFromStorage);
+  if (statusFilter) all = all.filter((x) => x.status === statusFilter);
+  if (typeFilter) all = all.filter((x) => x.type === typeFilter);
+  return paginate(sortDesc(all, 'createdAt'), p.page, p.pageSize);
+}
+
+/**
+ * 更新工单：浅合并 patch；若 patch.timeline 传入则追加到现有 timeline。
+ * id / createdAt 不允许被 patch 改写，以免破坏排序与索引。
+ * @param {string} id
+ * @param {object} patch
+ * @returns {Promise<object|null>}
+ */
+export async function updateReport(id, patch = {}) {
+  const rid = String(id || '');
+  if (!rid) return null;
+  const incoming = patch && typeof patch === 'object' ? deepClone(patch) : {};
+  delete incoming.id;
+  delete incoming.createdAt;
+  const timelineAdditions = incoming.timeline;
+  delete incoming.timeline;
+  if (dbMode === 'sql') {
+    const r = await pool.query('SELECT data FROM reports WHERE id=$1', [rid]);
+    if (r.rowCount === 0) return null;
+    const current = reportFromStorage(jsonbObject(r.rows[0].data));
+    const next = applyReportPatch(current, incoming, timelineAdditions);
+    await pool.query(
+      'UPDATE reports SET type=$2, status=$3, target_type=$4, data=$5 WHERE id=$1',
+      [rid, next.type, next.status, next.targetType, JSON.stringify(next)]
+    );
+    return next;
+  }
+  const list = readModerationArray(REPORTS_FILE);
+  const idx = list.findIndex((x) => String(x.id) === rid);
+  if (idx < 0) return null;
+  const current = reportFromStorage(list[idx]);
+  const next = applyReportPatch(current, incoming, timelineAdditions);
+  list[idx] = next;
+  writeModerationFile(REPORTS_FILE, list);
+  return next;
+}
+
+/* ------------------------- 2) 操作审计日志（append-only） ------------------------- */
+
+/** 审计条目字段补齐（所有字段必有值）。 */
+function normalizeAudit(entry = {}, now = new Date().toISOString()) {
+  const e = entry && typeof entry === 'object' ? entry : {};
+  return {
+    id: String(e.id || newId('au')),
+    at: String(e.at || now),
+    actor: String(e.actor || ''),
+    action: String(e.action || ''),
+    targetType: String(e.targetType || ''),
+    targetId: String(e.targetId || ''),
+    reason: String(e.reason || ''),
+    basis: String(e.basis || ''),
+    before: e.before == null ? null : deepClone(e.before),
+    after: e.after == null ? null : deepClone(e.after),
+    ip: String(e.ip || ''),
+  };
+}
+
+/**
+ * 追加一条审计日志（永不裁剪、永不覆盖）。
+ * 法规要求留存不少于 6 个月，因此这里没有任何按行数 / 时间的清理逻辑。
+ * @param {object} entry
+ * @returns {Promise<object>} entry（含自动补齐的 id / at）
+ */
+export async function appendAudit(entry = {}) {
+  const at = new Date().toISOString();
+  const record = normalizeAudit(entry, at);
+  record.id = newId('au');
+  record.at = at;
+  if (dbMode === 'sql') {
+    await pool.query(
+      'INSERT INTO audit_log (id, "at", action, actor, data) VALUES ($1, $2, $3, $4, $5)',
+      [record.id, record.at, record.action, record.actor, JSON.stringify(record)]
+    );
+  } else {
+    fs.mkdirSync(MODERATION_DIR, { recursive: true });
+    // appendFileSync 只追加，一行一个 JSON 对象；绝不做任何裁剪。
+    fs.appendFileSync(AUDIT_FILE, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+  }
+  return record;
+}
+
+/**
+ * 审计日志列表：at DESC，支持 action 精确筛选与分页（只读，不裁剪）。
+ * @param {{action?:string, page?:number, pageSize?:number}} opts
+ * @returns {Promise<{total:number, page:number, pageSize:number, items:object[]}>}
+ */
+export async function listAudit({ action, page = 1, pageSize = 20 } = {}) {
+  const p = pageOf(page, pageSize);
+  const actionFilter = action ? String(action) : '';
+  if (dbMode === 'sql') {
+    const where = actionFilter ? 'WHERE action=$1' : '';
+    const params = actionFilter ? [actionFilter] : [];
+    const countR = await pool.query(
+      `SELECT COUNT(*)::int AS c FROM audit_log ${where}`,
+      params
+    );
+    const limitAt = params.length + 1;
+    const offsetAt = params.length + 2;
+    const r = await pool.query(
+      `SELECT data FROM audit_log ${where}
+       ORDER BY "at" DESC LIMIT $${limitAt} OFFSET $${offsetAt}`,
+      [...params, p.pageSize, (p.page - 1) * p.pageSize]
+    );
+    return {
+      total: countR.rows[0].c,
+      page: p.page,
+      pageSize: p.pageSize,
+      items: r.rows.map((row) => normalizeAudit(jsonbObject(row.data))),
+    };
+  }
+  let raw = '';
+  try {
+    raw = fs.readFileSync(AUDIT_FILE, 'utf8');
+  } catch {
+    raw = '';
+  }
+  let all = raw
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
+    .map((line) => {
+      try {
+        return normalizeAudit(JSON.parse(line));
+      } catch {
+        return null; // 单行损坏不影响其余日志读取
+      }
+    })
+    .filter((x) => x !== null);
+  if (actionFilter) all = all.filter((x) => x.action === actionFilter);
+  return paginate(sortDesc(all, 'at'), p.page, p.pageSize);
+}
+
+/* ------------------------- 3) 用户与权限 ------------------------- */
+
+/** SQL 行 → 用户对象（不含 salt/pw，snake_case 转 camelCase）。 */
+function sqlUserToObject(row) {
+  return {
+    id: row.id,
+    username: row.username || '',
+    email: row.email || null,
+    phone: row.phone || null,
+    createdAt: iso(row.created_at),
+    status: row.status || 'active',
+    statusUntil: iso(row.status_until) || null,
+    statusReason: row.status_reason || null,
+    statusUpdatedAt: iso(row.status_updated_at) || null,
+    statusUpdatedBy: row.status_updated_by || null,
+  };
+}
+
+/** 后台可见的用户对象：剔除 salt/pw，手机号脱敏，旧用户状态缺省 active。 */
+function adminUserObject(user) {
+  return {
+    id: user.id,
+    username: user.username || '',
+    email: user.email || null,
+    phone: maskPhone(user.phone),
+    createdAt: user.createdAt || null,
+    status: USER_STATUSES.includes(user.status) ? user.status : 'active',
+    statusUntil: user.statusUntil || null,
+    statusReason: user.statusReason || null,
+    statusUpdatedAt: user.statusUpdatedAt || null,
+    statusUpdatedBy: user.statusUpdatedBy || null,
+  };
+}
+
+/**
+ * 后台用户列表：q 模糊匹配 username / email / phone（按原始值匹配，输出才脱敏）。
+ * @param {{q?:string, page?:number, pageSize?:number}} opts
+ * @returns {Promise<{total:number, page:number, pageSize:number, items:object[]}>}
+ */
+export async function listUsersForAdmin({ q, page = 1, pageSize = 20 } = {}) {
+  const p = pageOf(page, pageSize);
+  const keyword = String(q || '').trim().toLowerCase();
+  if (dbMode === 'sql') {
+    const params = [];
+    let where = '';
+    if (keyword) {
+      // 转义 LIKE 通配符，避免 q 里的 % / _ 变成全表扫描语义。
+      const escaped = keyword.replace(/[\\%_]/g, (c) => `\\${c}`);
+      params.push(`%${escaped}%`);
+      where = `WHERE username ILIKE $1 ESCAPE '\\' OR email ILIKE $1 ESCAPE '\\' OR phone ILIKE $1 ESCAPE '\\'`;
+    }
+    const countR = await pool.query(
+      `SELECT COUNT(*)::int AS c FROM users ${where}`,
+      params
+    );
+    const limitAt = params.length + 1;
+    const offsetAt = params.length + 2;
+    const r = await pool.query(
+      `SELECT id, username, email, phone, created_at, status, status_until,
+              status_reason, status_updated_at, status_updated_by
+       FROM users ${where}
+       ORDER BY created_at DESC LIMIT $${limitAt} OFFSET $${offsetAt}`,
+      [...params, p.pageSize, (p.page - 1) * p.pageSize]
+    );
+    return {
+      total: countR.rows[0].c,
+      page: p.page,
+      pageSize: p.pageSize,
+      items: r.rows.map((row) => adminUserObject(sqlUserToObject(row))),
+    };
+  }
+  let all = readUsersJson();
+  if (keyword) {
+    all = all.filter((u) =>
+      [u.username, u.email, u.phone].some((v) =>
+        String(v || '').toLowerCase().includes(keyword)
+      )
+    );
+  }
+  const items = all.map(adminUserObject);
+  return paginate(sortDesc(items, 'createdAt'), p.page, p.pageSize);
+}
+
+/**
+ * 设置用户状态（封禁 / 限权 / 恢复）。
+ * 旧用户没有状态字段时一律视为 'active'；写入后补齐 5 个状态字段。
+ * 返回的用户对象已剔除 salt/pw 且手机号脱敏。
+ * @param {string} uid
+ * @param {{status:string, until?:string, reason?:string, actor?:string}} opts
+ * @returns {Promise<object|null>}
+ */
+export async function setUserStatus(uid, { status, until, reason, actor } = {}) {
+  const id = String(uid || '');
+  if (!id) return null;
+  const nextStatus = pickEnum(status, USER_STATUSES, '');
+  if (!nextStatus) throw new Error('非法的用户状态');
+  const statusUntil = until && !Number.isNaN(Date.parse(until))
+    ? new Date(until).toISOString()
+    : null;
+  const statusReason = String(reason || '');
+  const statusUpdatedAt = new Date().toISOString();
+  const statusUpdatedBy = String(actor || '');
+  if (dbMode === 'sql') {
+    const r = await pool.query(
+      `UPDATE users SET status=$2, status_until=$3, status_reason=$4,
+                        status_updated_at=$5, status_updated_by=$6
+       WHERE id=$1
+       RETURNING id, username, email, phone, created_at, status, status_until,
+                 status_reason, status_updated_at, status_updated_by`,
+      [id, nextStatus, statusUntil, statusReason, statusUpdatedAt, statusUpdatedBy]
+    );
+    if (r.rowCount === 0) return null;
+    return adminUserObject(sqlUserToObject(r.rows[0]));
+  }
+  const users = readUsersJson();
+  const idx = users.findIndex((u) => String(u.id) === id);
+  if (idx < 0) return null;
+  users[idx] = {
+    ...users[idx],
+    status: nextStatus,
+    statusUntil,
+    statusReason,
+    statusUpdatedAt,
+    statusUpdatedBy,
+  };
+  writeUsersJson(users);
+  return adminUserObject(users[idx]);
+}
+
+/**
+ * 发帖门禁用的用户状态查询；用户不存在或没有状态字段时返回 active。
+ * 注：statusUntil 的过期判定留给路由层（此处忠实返回存储值，便于审计回查）。
+ * @param {string} uid
+ * @returns {Promise<{status:string, statusUntil:string|null, statusReason:string|null}>}
+ */
+export async function adminUserStatus(uid) {
+  const fallback = { status: 'active', statusUntil: null, statusReason: null };
+  const id = String(uid || '');
+  if (!id) return fallback;
+  if (dbMode === 'sql') {
+    const r = await pool.query(
+      'SELECT status, status_until, status_reason FROM users WHERE id=$1',
+      [id]
+    );
+    if (r.rowCount === 0) return fallback;
+    const row = r.rows[0];
+    return {
+      status: USER_STATUSES.includes(row.status) ? row.status : 'active',
+      statusUntil: iso(row.status_until) || null,
+      statusReason: row.status_reason || null,
+    };
+  }
+  const user = readUsersJson().find((u) => String(u.id) === id);
+  if (!user) return fallback;
+  return {
+    status: USER_STATUSES.includes(user.status) ? user.status : 'active',
+    statusUntil: user.statusUntil || null,
+    statusReason: user.statusReason || null,
+  };
+}
+
+/* ------------------------- 4) 内容软删除 / 恢复 ------------------------- */
+
+/** 后台处置元信息规范化（ip 由调用方写入 appendAudit，不落在内容对象上）。 */
+function normalizeMeta(meta = {}) {
+  const m = meta && typeof meta === 'object' ? meta : {};
+  return {
+    actor: String(m.actor || ''),
+    reason: String(m.reason || ''),
+    basis: String(m.basis || ''),
+    ip: String(m.ip || ''),
+  };
+}
+
+/** 读取一条帖子的完整 SQL 记录（含 moderation 原始 JSONB）。 */
+async function fetchTopicRecordSql(id) {
+  const r = await pool.query(
+    `SELECT t.id, t.uid, t.title, t.body, t.category, t.media, t.location,
+            t.reply_count, t.created_at, t.status, t.moderation, u.username
+     FROM forum_topics t LEFT JOIN users u ON u.id = t.uid
+     WHERE t.id = $1`,
+    [id]
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  return { row, topic: topicRowToObject(row), moderation: jsonbObject(row.moderation) };
+}
+
+/** 读取一条回复的完整 SQL 记录（含 moderation 原始 JSONB）。 */
+async function fetchReplyRecordSql(id) {
+  const r = await pool.query(
+    `SELECT r.id, r.topic_id, r.uid, r.body, r.location, r.created_at,
+            r.status, r.moderation, u.username
+     FROM forum_replies r LEFT JOIN users u ON u.id = r.uid
+     WHERE r.id = $1`,
+    [id]
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  return { row, reply: replyRowToObject(row), moderation: jsonbObject(row.moderation) };
+}
+
+/**
+ * 隐藏帖子（软删除，保留原文与处置元数据，绝不物理删除）。
+ * topic 为处置后的对象，previous 为操作前的完整快照（供 appendAudit 的 before 使用）。
+ * @param {number|string} id
+ * @param {{actor:string, reason:string, basis:string, ip:string}} meta
+ * @returns {Promise<{ok:boolean, topic:object, previous:object}|null>}
+ */
+export async function adminHideTopic(id, meta = {}) {
+  const tid = Number(id);
+  if (!tid) return null;
+  const m = normalizeMeta(meta);
+  const at = new Date().toISOString();
+  const hidden = {
+    status: 'hidden',
+    hiddenAt: at,
+    hiddenBy: m.actor,
+    hiddenReason: m.reason,
+    hiddenBasis: m.basis,
+  };
+  if (dbMode === 'sql') {
+    const rec = await fetchTopicRecordSql(tid);
+    if (!rec) return null;
+    const previous = deepClone(rec.topic);
+    const nextModeration = { ...rec.moderation, ...hidden };
+    await pool.query(
+      'UPDATE forum_topics SET status=$2, moderation=$3::jsonb WHERE id=$1',
+      [tid, 'hidden', JSON.stringify(nextModeration)]
+    );
+    return { ok: true, topic: { ...previous, ...nextModeration }, previous };
+  }
+  const topics = readForumTopicsJson();
+  const idx = topics.findIndex((t) => Number(t.id) === tid);
+  if (idx < 0) return null;
+  const user = await findUserById(topics[idx].uid);
+  const username = user?.username || '匿名';
+  const previous = {
+    ...deepClone(topics[idx]),
+    status: topics[idx].status || 'visible',
+    username,
+  };
+  topics[idx] = { ...topics[idx], ...hidden };
+  writeForumTopicsJson(topics);
+  return {
+    ok: true,
+    topic: { ...deepClone(topics[idx]), username },
+    previous,
+  };
+}
+
+/**
+ * 恢复被隐藏的帖子。保留原有 hidden* 字段作为处置留痕，另写 restored* 字段。
+ * @param {number|string} id
+ * @param {{actor:string, reason:string, basis:string, ip:string}} meta
+ * @returns {Promise<{ok:boolean, topic:object, previous:object}|null>}
+ */
+export async function adminRestoreTopic(id, meta = {}) {
+  const tid = Number(id);
+  if (!tid) return null;
+  const m = normalizeMeta(meta);
+  const at = new Date().toISOString();
+  const restored = {
+    status: 'visible',
+    restoredAt: at,
+    restoredBy: m.actor,
+    restoredReason: m.reason,
+    restoredBasis: m.basis,
+  };
+  if (dbMode === 'sql') {
+    const rec = await fetchTopicRecordSql(tid);
+    if (!rec) return null;
+    const previous = deepClone(rec.topic);
+    const nextModeration = { ...rec.moderation, ...restored };
+    await pool.query(
+      'UPDATE forum_topics SET status=$2, moderation=$3::jsonb WHERE id=$1',
+      [tid, 'visible', JSON.stringify(nextModeration)]
+    );
+    return { ok: true, topic: { ...previous, ...nextModeration }, previous };
+  }
+  const topics = readForumTopicsJson();
+  const idx = topics.findIndex((t) => Number(t.id) === tid);
+  if (idx < 0) return null;
+  const user = await findUserById(topics[idx].uid);
+  const username = user?.username || '匿名';
+  const previous = {
+    ...deepClone(topics[idx]),
+    status: topics[idx].status || 'visible',
+    username,
+  };
+  topics[idx] = { ...topics[idx], ...restored };
+  writeForumTopicsJson(topics);
+  return {
+    ok: true,
+    topic: { ...deepClone(topics[idx]), username },
+    previous,
+  };
+}
+
+/**
+ * 隐藏回复（软删除）。同步把所属主题的可见 reply_count -1（幂等，重复隐藏不重复减）。
+ * 返回对象里 topic 与 reply 指向同一份处置后的回复对象，便于不同调用方取用。
+ * @param {number|string} id
+ * @param {{actor:string, reason:string, basis:string, ip:string}} meta
+ * @returns {Promise<{ok:boolean, topic:object, reply:object, previous:object}|null>}
+ */
+export async function adminHideReply(id, meta = {}) {
+  const rid = Number(id);
+  if (!rid) return null;
+  const m = normalizeMeta(meta);
+  const at = new Date().toISOString();
+  const hidden = {
+    status: 'hidden',
+    hiddenAt: at,
+    hiddenBy: m.actor,
+    hiddenReason: m.reason,
+    hiddenBasis: m.basis,
+  };
+  if (dbMode === 'sql') {
+    const rec = await fetchReplyRecordSql(rid);
+    if (!rec) return null;
+    const previous = deepClone(rec.reply);
+    const nextModeration = { ...rec.moderation, ...hidden };
+    await pool.query(
+      'UPDATE forum_replies SET status=$2, moderation=$3::jsonb WHERE id=$1',
+      [rid, 'hidden', JSON.stringify(nextModeration)]
+    );
+    if (previous.status !== 'hidden' && Number(rec.row.topic_id)) {
+      await pool.query(
+        'UPDATE forum_topics SET reply_count = GREATEST(0, reply_count - 1) WHERE id=$1',
+        [Number(rec.row.topic_id)]
+      );
+    }
+    const next = { ...previous, ...nextModeration };
+    return { ok: true, topic: next, reply: next, previous };
+  }
+  const replies = readForumRepliesJson();
+  const idx = replies.findIndex((r) => Number(r.id) === rid);
+  if (idx < 0) return null;
+  const user = await findUserById(replies[idx].uid);
+  const username = user?.username || '匿名';
+  const previous = {
+    ...deepClone(replies[idx]),
+    status: replies[idx].status || 'visible',
+    username,
+  };
+  replies[idx] = { ...replies[idx], ...hidden };
+  writeForumRepliesJson(replies);
+  if (previous.status !== 'hidden') {
+    const topics = readForumTopicsJson();
+    const topic = topics.find((t) => Number(t.id) === Number(replies[idx].topicId));
+    if (topic) {
+      topic.replyCount = Math.max(0, (topic.replyCount || 0) - 1);
+      writeForumTopicsJson(topics);
+    }
+  }
+  const next = { ...deepClone(replies[idx]), username };
+  return { ok: true, topic: next, reply: next, previous };
+}
+
+/**
+ * 恢复被隐藏的回复（仅在之前确实处于 hidden 时把 reply_count +1）。
+ * @param {number|string} id
+ * @param {{actor:string, reason:string, basis:string, ip:string}} meta
+ * @returns {Promise<{ok:boolean, topic:object, reply:object, previous:object}|null>}
+ */
+export async function adminRestoreReply(id, meta = {}) {
+  const rid = Number(id);
+  if (!rid) return null;
+  const m = normalizeMeta(meta);
+  const at = new Date().toISOString();
+  const restored = {
+    status: 'visible',
+    restoredAt: at,
+    restoredBy: m.actor,
+    restoredReason: m.reason,
+    restoredBasis: m.basis,
+  };
+  if (dbMode === 'sql') {
+    const rec = await fetchReplyRecordSql(rid);
+    if (!rec) return null;
+    const previous = deepClone(rec.reply);
+    const nextModeration = { ...rec.moderation, ...restored };
+    await pool.query(
+      'UPDATE forum_replies SET status=$2, moderation=$3::jsonb WHERE id=$1',
+      [rid, 'visible', JSON.stringify(nextModeration)]
+    );
+    if (previous.status === 'hidden' && Number(rec.row.topic_id)) {
+      await pool.query(
+        'UPDATE forum_topics SET reply_count = reply_count + 1 WHERE id=$1',
+        [Number(rec.row.topic_id)]
+      );
+    }
+    const next = { ...previous, ...nextModeration };
+    return { ok: true, topic: next, reply: next, previous };
+  }
+  const replies = readForumRepliesJson();
+  const idx = replies.findIndex((r) => Number(r.id) === rid);
+  if (idx < 0) return null;
+  const user = await findUserById(replies[idx].uid);
+  const username = user?.username || '匿名';
+  const previous = {
+    ...deepClone(replies[idx]),
+    status: replies[idx].status || 'visible',
+    username,
+  };
+  const wasHidden = previous.status === 'hidden';
+  replies[idx] = { ...replies[idx], ...restored };
+  writeForumRepliesJson(replies);
+  if (wasHidden) {
+    const topics = readForumTopicsJson();
+    const topic = topics.find((t) => Number(t.id) === Number(replies[idx].topicId));
+    if (topic) {
+      topic.replyCount = (topic.replyCount || 0) + 1;
+      writeForumTopicsJson(topics);
+    }
+  }
+  const next = { ...deepClone(replies[idx]), username };
+  return { ok: true, topic: next, reply: next, previous };
+}
+
+/* ------------------------- 5) 公告 -------------------------
+ * 现有 news 记录只有 id/title/summary/body/category/cover/source/media/publishedAt，
+ * 没有 type / author / createdAt，且 news.json 由 newsBot 自动写入（约 180KB），
+ * 把公告混进去会污染公共资讯流。按契约允许的备选方案，使用独立的轻量
+ * announcements.json（SQL 模式为 announcements 表），函数名与返回结构不变。
+ */
+
+/** 公告对象规范化，强制 type='announcement'。 */
+function normalizeAnnouncement(a = {}) {
+  const item = a && typeof a === 'object' ? a : {};
+  return {
+    id: String(item.id || newId('an')),
+    title: String(item.title || ''),
+    body: String(item.body || ''),
+    author: String(item.author || ''),
+    type: 'announcement',
+    createdAt: String(item.createdAt || new Date().toISOString()),
+  };
+}
+
+/**
+ * 公告列表（createdAt DESC）。
+ * @returns {Promise<object[]>}
+ */
+export async function listAnnouncements() {
+  if (dbMode === 'sql') {
+    const r = await pool.query(
+      'SELECT id, title, body, author, created_at FROM announcements ORDER BY created_at DESC'
+    );
+    return r.rows.map((row) =>
+      normalizeAnnouncement({
+        id: row.id,
+        title: row.title,
+        body: row.body,
+        author: row.author,
+        createdAt: iso(row.created_at),
+      })
+    );
+  }
+  return sortDesc(
+    readModerationArray(ANNOUNCEMENTS_FILE).map(normalizeAnnouncement),
+    'createdAt'
+  );
+}
+
+/**
+ * 发布公告。
+ * @param {{title:string, body?:string, author?:string}} record
+ * @returns {Promise<object>} { id, title, body, author, type, createdAt }
+ */
+export async function createAnnouncement({ title, body, author } = {}) {
+  const cleanTitle = String(title || '').trim();
+  const cleanBody = String(body || '').trim();
+  const cleanAuthor = String(author || '').trim();
+  if (!cleanTitle) throw new Error('公告标题不能为空');
+  const item = normalizeAnnouncement({
+    title: cleanTitle,
+    body: cleanBody,
+    author: cleanAuthor,
+  });
+  if (dbMode === 'sql') {
+    await pool.query(
+      `INSERT INTO announcements (id, title, body, author, created_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [item.id, item.title, item.body, item.author, item.createdAt]
+    );
+  } else {
+    const list = readModerationArray(ANNOUNCEMENTS_FILE);
+    list.push(item);
+    writeModerationFile(ANNOUNCEMENTS_FILE, list);
+  }
+  return item;
+}
+
+/* ------------------------- 6) 合规资料配置 ------------------------- */
+
+/**
+ * 内置默认配置（主体已核实的真实公示信息）。
+ * ⚠️ 刻意不包含：ICP 经营许可证、文网文、视听许可证、算法备案号、
+ *    生成式 AI 上线编号、400 电话、第三方认证徽章 —— 主体没有这些资质，
+ *    虚假公示会带来法律风险，任何时候都不要往这里加。
+ */
+export const DEFAULT_COMPLIANCE_CONFIG = Object.freeze({
+  operatorName: '衡水玉桐进出口贸易有限公司',
+  creditCode: '91131125MACUQD660J',
+  address: '河北省衡水市安平县',
+  icp: '冀ICP备2026051099号-1',
+  icpUrl: 'https://beian.miit.gov.cn',
+  police: '冀公网安备13112502001111号',
+  policeUrl: 'https://beian.mps.gov.cn/#/query/webSearch?code=13112502001111',
+  emails: Object.freeze({
+    support: 'support@inspire-car.com',
+    legal: 'legal@inspire-car.com',
+    privacy: 'privacy@inspire-car.com',
+  }),
+  reportHotline: '12377',
+  reportHotlineUrl: 'https://www.12377.cn/',
+  copyrightYear: '2026',
+  lastReviewedAt: null,
+});
+
+/**
+ * 读取合规配置：首次调用（无落库数据）返回内置默认配置。
+ * 与已存配置做浅合并，emails 单独做二级合并，保证新增默认字段对旧配置可见。
+ * @returns {Promise<object>}
+ */
+export async function getComplianceConfig() {
+  let stored = null;
+  if (dbMode === 'sql') {
+    const r = await pool.query('SELECT data FROM compliance_config WHERE id=1');
+    stored = r.rowCount ? jsonbObject(r.rows[0].data) : null;
+  } else {
+    stored = readModerationObject(COMPLIANCE_FILE);
+  }
+  const base = deepClone(DEFAULT_COMPLIANCE_CONFIG);
+  if (!stored) return base;
+  return {
+    ...base,
+    ...stored,
+    emails: {
+      ...base.emails,
+      ...(stored.emails && typeof stored.emails === 'object' ? stored.emails : {}),
+    },
+  };
+}
+
+/**
+ * 更新合规配置（浅合并 patch，emails 二级合并），返回合并后的完整对象。
+ * @param {object} patch
+ * @returns {Promise<object>}
+ */
+export async function setComplianceConfig(patch = {}) {
+  const incoming = patch && typeof patch === 'object' ? deepClone(patch) : {};
+  const current = await getComplianceConfig();
+  const merged = {
+    ...current,
+    ...incoming,
+    emails: {
+      ...(current.emails || {}),
+      ...(incoming.emails && typeof incoming.emails === 'object' ? incoming.emails : {}),
+    },
+  };
+  if (dbMode === 'sql') {
+    await pool.query(
+      `INSERT INTO compliance_config (id, data, updated_at)
+       VALUES (1, $1::jsonb, now())
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
+      [JSON.stringify(merged)]
+    );
+  } else {
+    writeModerationFile(COMPLIANCE_FILE, merged);
+  }
+  return merged;
 }

@@ -15,6 +15,7 @@
  */
 
 import './copilot.css';
+import { createAiLabel } from './aiLabel.js';
 import { createTools, runToolCalls, specsSnapshot } from '../copilot/tools.js';
 import { createRecognizer, speak, stopSpeaking, RECOGNITION_SUPPORTED, SYNTHESIS_SUPPORTED } from '../copilot/voice.js';
 
@@ -276,6 +277,15 @@ export function createCopilotPanel({ app, panel }) {
     )
   );
 
+  // AI 问答属于生成合成内容：在面板标题栏下方挂一行固定提示。
+  // 只挂面板级一枚，不给每条回复气泡重复堆标识（避免视觉噪音）。
+  const aiNotice = createAiLabel({
+    compact: true,
+    inline: true,
+    text: '本对话由 AI 生成，内容仅供参考',
+  });
+  aiNotice.classList.add('cop-ai-notice');
+
   const root = el(
     'aside',
     { class: 'cop-panel' },
@@ -284,6 +294,7 @@ export function createCopilotPanel({ app, panel }) {
         el('span', { class: 'cop-head__dot' }),
         '改装工程师'),
       el('div', { class: 'cop-head__acts' }, speakerBtn)),
+    aiNotice,
     logEl,
     quickRow,
     el('div', { class: 'cop-bar' }, input, micBtn, sendBtn)

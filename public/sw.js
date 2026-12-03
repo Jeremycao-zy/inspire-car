@@ -11,12 +11,16 @@
  *
  * 2026-10-23 v3：品牌图标换新（IC 单色标志）后，图标文件名没变、SW 一直 cache-first
  *  返回旧轮毂图标（Chrome 应用/主屏图标停留在旧版）。→ CACHE 升 v3 清空旧缓存，
- *  并给外壳图标 URL 加 ?v= 版本号，强制所有客户端重新拉取新图标。 */
-const CACHE = 'inspire-car-v3';
+ *  并给外壳图标 URL 加 ?v= 版本号，强制所有客户端重新拉取新图标。
+ *
+ * 2026-12-02 v4：新增独立合规中心静态页 /compliance.html（供备案核查与搜索引擎访问），
+ *  加入 SHELL 白名单使其离线可用；同步升级 CACHE 版本以清空旧缓存。 */
+const CACHE = 'inspire-car-v4';
 const ICON_V = '?v=20261023';
 const SHELL = [
   '/',
   '/index.html',
+  '/compliance.html',
   '/manifest.webmanifest',
   '/icons/icon-192.png' + ICON_V,
   '/icons/icon-512.png' + ICON_V,

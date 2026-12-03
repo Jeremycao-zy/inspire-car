@@ -1,7 +1,7 @@
 /**
- * legalModal.js — 用户协议 / 社区守则 展示弹窗
+ * legalModal.js — 协议与合规文档展示弹窗
  *
- * 协议正文放在 docs/legal/*.md（Markdown 源），便于运营方直接编辑、
+ * 全部正文放在 docs/legal/*.md（Markdown 源），便于运营方直接编辑、
  * 也便于交给律师审阅修改——不必改动任何 JS。
  * 这里用 Vite 的 ?raw 导入原始文本，再用一个极简渲染器转成 HTML。
  *
@@ -14,6 +14,12 @@ import './legal.css';
 import agreementMd from '../../docs/legal/USER-AGREEMENT.md?raw';
 import guidelinesMd from '../../docs/legal/COMMUNITY-GUIDELINES.md?raw';
 import privacyMd from '../../docs/legal/PRIVACY-POLICY.md?raw';
+import aboutMd from '../../docs/legal/ABOUT.md?raw';
+import contactMd from '../../docs/legal/CONTACT.md?raw';
+import disclaimerMd from '../../docs/legal/DISCLAIMER.md?raw';
+import copyrightMd from '../../docs/legal/COPYRIGHT-COMPLAINT.md?raw';
+import moderationMd from '../../docs/legal/CONTENT-MODERATION.md?raw';
+import minorMd from '../../docs/legal/MINOR-PROTECTION.md?raw';
 
 /** HTML 转义，避免正文里的 < > & 破坏结构 */
 function esc(s) {
@@ -147,17 +153,24 @@ export function renderMarkdown(md) {
   return out.join('\n');
 }
 
+/** 页脚可查阅的全部合规文档。key 与 openLegalModal(which) 一一对应。 */
 export const LEGAL_DOCS = {
   agreement: { title: '用户协议', body: agreementMd },
   privacy: { title: '隐私政策', body: privacyMd },
   guidelines: { title: '社区内容守则', body: guidelinesMd },
+  about: { title: '关于我们', body: aboutMd },
+  contact: { title: '联系方式', body: contactMd },
+  disclaimer: { title: '免责声明（改装合规与安全提示）', body: disclaimerMd },
+  copyright: { title: '版权保护投诉指引', body: copyrightMd },
+  moderation: { title: '内容自审制度', body: moderationMd },
+  minor: { title: '未成年人保护说明', body: minorMd },
 };
 
 let activeEl = null;
 
 /**
- * 打开协议弹窗。
- * @param {'agreement'|'privacy'|'guidelines'} which
+ * 打开协议 / 合规文档弹窗。
+ * @param {'agreement'|'privacy'|'guidelines'|'about'|'contact'|'disclaimer'|'copyright'|'moderation'|'minor'} which
  */
 export function openLegalModal(which = 'agreement') {
   closeLegalModal();

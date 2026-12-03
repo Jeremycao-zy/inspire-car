@@ -1099,17 +1099,54 @@
   }
 }
 
-/* ---------------- 页脚协议入口 ---------------- */
+/* =====================================================================
+   页脚合规公示 · 分组版（2026-12-02 重做）
+   三组：站点 / 举报与反馈 / 主体与备案。组间细分隔线，组内自动换行；
+   颜色全部走主题变量，浅色主题在本节末尾单独覆盖，避免硬编码色值过淡。
+   ===================================================================== */
 
 .garage-legal {
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 28px 24px 34px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.garage-legal__group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 980px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.garage-legal__group:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.garage-legal__label {
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  color: var(--text-faint);
+  user-select: none;
+}
+
+.garage-legal__items {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 18px;
-  flex-wrap: wrap;
-  padding: 18px 24px 26px;
-  font-size: 11.5px;
-  color: #5d6b85;
+  gap: 6px 16px;
+  max-width: 100%;
 }
 
 .garage-legal__link {
@@ -1120,7 +1157,7 @@
   margin: 0;
   font: inherit;
   cursor: pointer;
-  color: #6b7d95;
+  color: var(--text-dim);
   text-decoration: underline;
   text-underline-offset: 2px;
   transition: color 0.15s ease;
@@ -1129,34 +1166,66 @@
   color: var(--neon-cyan, var(--accent));
 }
 
-/* ---------------- 页脚协议入口 ---------------- */
-
-.garage-legal {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  flex-wrap: wrap;
-  padding: 18px 24px 26px;
-  font-size: 11.5px;
-  color: #5d6b85;
+.garage-legal__plain,
+.garage-legal__note,
+.garage-legal__meta {
+  color: var(--text-faint);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
 }
-
-.garage-legal__link {
-  appearance: none;
-  border: 0;
-  background: none;
-  padding: 0;
-  margin: 0;
-  font: inherit;
-  cursor: pointer;
-  color: #6b7d95;
+.garage-legal__note,
+.garage-legal__meta {
+  margin: 2px 0 0;
+  font-size: 11px;
+}
+.garage-legal__meta a {
+  color: var(--text-dim);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+.garage-legal__meta a:hover {
+  color: var(--neon-cyan, var(--accent));
+}
+
+/* 备案号：11px 弱色但清晰可读；浅色主题下另作加深覆盖 */
+.garage-legal__icp {
+  color: var(--text-dim);
+  text-decoration: none;
+  font-size: 11px;
+  letter-spacing: 0.02em;
   transition: color 0.15s ease;
 }
-.garage-legal__link:hover {
+.garage-legal__icp:hover {
   color: var(--neon-cyan, var(--accent));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 浅色主题：#4f5c73 一类弱色在浅底上对比不足，统一加深到可读区间 */
+:root[data-theme='light'] .garage-legal,
+:root[data-theme='light'] .garage-legal__link,
+:root[data-theme='light'] .garage-legal__icp,
+:root[data-theme='light'] .garage-legal__meta a {
+  color: #46536a;
+}
+:root[data-theme='light'] .garage-legal__label,
+:root[data-theme='light'] .garage-legal__plain,
+:root[data-theme='light'] .garage-legal__note,
+:root[data-theme='light'] .garage-legal__meta {
+  color: #55617a;
+}
+:root[data-theme='light'] .garage-legal__group {
+  border-top-color: var(--line-2);
+}
+
+@media (max-width: 640px) {
+  .garage-legal {
+    padding: 22px 14px 28px;
+    gap: 12px;
+  }
+  .garage-legal__items {
+    gap: 6px 12px;
+  }
 }
 
 /* =====================================================================
@@ -1485,22 +1554,8 @@
   }
 }
 
-/* ---------------- 页脚备案号（ICP + 公安联网备案，均已公示） ----------------
- * 与协议入口同级展示在页脚，字号更小、不加下划线，避免抢视觉。
- * 公安备案号与 ICP 号并列展示，复用同一套样式，窄屏自动换行。 */
-
-.garage-legal__icp {
-  color: #4f5c73;
-  text-decoration: none;
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  transition: color 0.15s ease;
-}
-.garage-legal__icp:hover {
-  color: var(--neon-cyan, var(--accent));
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
+/* 页脚备案号（ICP + 公安联网备案，均已公示）样式已统一移至本文件
+   「页脚合规公示 · 分组版」小节，此处不再重复定义，避免浅色覆盖被后置规则反制。 */
 
 /* =====================================================================
    凯迪线性图标语言（2026-11-25）

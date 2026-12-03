@@ -1,20 +1,46 @@
 /**
- * server/admin.mjs — 运营看板（只读）与访问统计
+ * server/admin.mjs — 运营看板 + 管理员后台 API
  *
  * 功能：
- *   1) trackVisit(req, u)      —— 在每个请求入口记录一次访问到 .cache/analytics/visits.jsonl
- *   2) handleAdmin(...)        —— 提供以下路由（在 staticServer 之前拦截）：
- *        GET  /admin                 看板页（未登录显示登录框，已登录显示仪表盘）
- *        POST /api/admin/login       提交令牌，成功种下 admin_sid cookie
- *        POST /api/admin/logout      清空 cookie
- *        GET  /api/admin/stats       聚合后的运营数据 JSON（需鉴权）
+ *   1) trackVisit(req, u)  —— 在每个请求入口记录一次访问到 .cache/analytics/visits.jsonl
+ *   2) handleAdmin(...)    —— 统一处理 /admin 与 /api/admin 前缀（在 staticServer 之前拦截）：
+ *
+ *      看板基础（原有）：
+ *        GET  /admin                            看板页（未登录显示登录框，已登录显示仪表盘）
+ *        POST /api/admin/login                 提交令牌 + 可选 operator，成功后种下随机 sid cookie
+ *        POST /api/admin/logout                销毁服务端会话并清空 cookie
+ *        GET  /api/admin/stream                SSE 实时推送运营统计（需鉴权）
+ *        GET  /api/admin/stats                 聚合后的运营数据 JSON（需鉴权，返回结构保持不变）
+ *
+ *      管理 API（全部需鉴权，未授权统一 401 {error:'未授权'}）：
+ *        GET  /api/admin/overview                         首页卡片计数
+ *        GET  /api/admin/reports                          举报工单列表
+ *        GET  /api/admin/reports/:id                      工单详情
+ *        POST /api/admin/reports/:id/ack                 受理
+ *        POST /api/admin/reports/:id/resolve              处置（通过 / 驳回）
+ *        POST /api/admin/reports/:id/appeal-review        申诉复核
+ *        GET  /api/admin/forum/topics                     主题列表（含隐藏、支持 q 模糊过滤）
+ *        GET  /api/admin/forum/topics/:id                 主题 + 回复详情（含隐藏）
+ *        POST /api/admin/forum/topics/:id/hide|restore    隐藏 / 恢复主题
+ *        POST /api/admin/forum/replies/:id/hide|restore   隐藏 / 恢复回复
+ *        GET  /api/admin/users                            用户列表（脱敏，二次过滤 salt/pw）
+ *        POST /api/admin/users/:id/status                 设置账号状态
+ *        GET  /api/admin/audit                            审计日志
+ *        GET|PUT /api/admin/moderation/words              违禁词库（内置 + 自定义）
+ *        GET|PUT /api/admin/compliance                    合规配置
+ *        GET|POST /api/admin/announcements                站点公告
  *
  * 鉴权：优先读 ADMIN_TOKEN 环境变量；未设置时首次运行生成随机令牌并写入
  *       .cache/admin-token.txt（因 .cache 在 Fly 卷上，重启后仍稳定）。令牌会打印到启动日志。
+ *       登录成功后用 crypto.randomBytes 生成随机 sid 存入模块内会话表，cookie 只携带该 sid；
+ *       ?token= 兼容路径保留（此时操作者记为 'admin'）。
+ *       所有写操作通过 adminActor(req,u) 取得操作者，写库成功后调用 db.appendAudit 记录
+ *       「谁、对什么、凭什么、改了什么、从哪个 IP」，再触发看板 SSE 刷新。
  *
- * 数据来源（全部只读，不修改任何业务数据）：
- *   - 访问日志：.cache/analytics/visits.jsonl
- *   - 业务资产：.cache/{users,plans,wheels,forum,news} 下的 JSON 文件
+ * 数据来源：
+ *   - 访问日志 / 业务资产：.cache 下的 JSON 文件（统计只读，不改动业务数据）
+ *   - 管理数据：./db.mjs（举报工单、审计日志、用户状态、内容隐藏、公告、合规配置）
+ *   - 违禁词：./moderation.mjs 内置词库 + server/data/banned-words.txt 自定义词库
  */
 
 import fs from 'node:fs';
@@ -22,6 +48,10 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+// 论坛内容管理（看板里的删除操作）需要读写业务数据层
+import * as db from './db.mjs';
+import { BUILTIN_WORDS } from './moderation.mjs';
+import { clientIpOf } from './ipRegion.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -29,6 +59,14 @@ const CACHE = path.join(ROOT, '.cache');
 const ANALYTICS_DIR = path.join(CACHE, 'analytics');
 const VISITS_FILE = path.join(ANALYTICS_DIR, 'visits.jsonl');
 const TOKEN_FILE = path.join(CACHE, 'admin-token.txt');
+/** 自定义违禁词文件；允许用环境变量重定向到临时路径，便于隔离自检，不改仓库文件。 */
+const WORDS_FILE = process.env.ADMIN_BANNED_WORDS_FILE || path.join(__dirname, 'data', 'banned-words.txt');
+
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 与 cookie Max-Age 一致
+const SESSION_MAX = 1000;                        // 会话表防御性上限
+const MAX_ADMIN_BODY = 2 * 1024 * 1024;         // 后台请求体上限
+const MAX_ID_LEN = 128;                         // 路径 ID 长度上限
+const OPEN_REPORT_STATUSES = ['pending', 'processing', 'appealed'];
 
 /* 确保目录存在 */
 try { fs.mkdirSync(ANALYTICS_DIR, { recursive: true }); } catch {}
@@ -102,11 +140,70 @@ export function trackVisit(req, u) {
 
 /* ------------------------- 鉴权辅助 ------------------------- */
 
+/**
+ * 服务端会话表：sid -> { operator, loginAt, lastSeenAt, ip }。
+ * 旧的固定值 admin_sid=1 允许任何人伪造，且审计日志无法确定操作者，故废弃。
+ */
+const adminSessions = new Map();
+
+/** 清理过期会话并给表加一个防御性上限，避免长期驻留内存膨胀。 */
+function pruneSessions(now = Date.now()) {
+  for (const [sid, s] of adminSessions) {
+    if (!s || now - s.loginAt > SESSION_TTL_MS) adminSessions.delete(sid);
+  }
+  if (adminSessions.size > SESSION_MAX) {
+    let extra = adminSessions.size - SESSION_MAX;
+    for (const sid of adminSessions.keys()) {
+      if (extra <= 0) break;
+      adminSessions.delete(sid);
+      extra -= 1;
+    }
+  }
+}
+
+/** 读取指定 cookie（值做 decodeURIComponent，异常时退回原值）。 */
+function cookieValue(req, name) {
+  const raw = String((req.headers && req.headers.cookie) || '');
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    if (part.slice(0, i).trim() !== name) continue;
+    const v = part.slice(i + 1).trim();
+    try { return decodeURIComponent(v); } catch { return v; }
+  }
+  return '';
+}
+
+/** 取当前请求对应的会话；不存在或已过期返回 null，并顺带刷新活跃时间。 */
+function sessionFromRequest(req) {
+  const sid = cookieValue(req, 'admin_sid');
+  if (!sid) return null;
+  const s = adminSessions.get(sid);
+  if (!s) return null;
+  if (Date.now() - s.loginAt > SESSION_TTL_MS) {
+    adminSessions.delete(sid);
+    return null;
+  }
+  s.lastSeenAt = Date.now();
+  return { sid, ...s };
+}
+
 function isAuthed(req, u) {
   const q = u.searchParams.get('token');
   if (q && q === adminToken) return true;
-  const cookie = req.headers.cookie || '';
-  return /(?:^|;\s*)admin_sid=1\b/.test(cookie);
+  return Boolean(sessionFromRequest(req));
+}
+
+/**
+ * 返回当前管理操作者名，供所有写操作的审计日志 actor 字段使用。
+ * 令牌兼容路径固定为 'admin'；会话路径取登录时提交的 operator。
+ * @returns {string}
+ */
+export function adminActor(req, u) {
+  const q = u && u.searchParams ? u.searchParams.get('token') : null;
+  if (q && q === adminToken) return 'admin';
+  const s = sessionFromRequest(req);
+  return (s && s.operator) || 'admin';
 }
 
 function setCookie(res, value, maxAge) {
@@ -286,6 +383,519 @@ function buildStats() {
   };
 }
 
+/* ------------------------- 管理 API 通用工具 ------------------------- */
+
+/** 读取后台请求体；JSON 非法 / 超长一律抛错，由 handleAdmin 收敛成 400。 */
+function readAdminBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let done = false;
+    const chunks = [];
+    const finish = (fn, value) => {
+      if (done) return;
+      done = true;
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      fn(value);
+    };
+    const onData = (c) => {
+      size += c.length;
+      if (size > MAX_ADMIN_BODY) {
+        finish(reject, new Error('请求体过大'));
+        return;
+      }
+      chunks.push(c);
+    };
+    const onEnd = () => {
+      try {
+        finish(resolve, JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+      } catch {
+        finish(reject, new Error('请求体不是合法 JSON'));
+      }
+    };
+    const onError = (e) => finish(reject, e || new Error('请求体读取失败'));
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+  });
+}
+
+/** 用户可控字符串统一裁剪，避免超长与换行注入。 */
+function cleanText(v, max = 2000) {
+  return String(v == null ? '' : v).trim().slice(0, max);
+}
+
+/** 路径参数解码 + 长度限制，防超长 / 畸形编码 / 注入。 */
+function decodePathId(raw) {
+  let id = '';
+  try { id = decodeURIComponent(String(raw || '')); }
+  catch { throw new Error('非法 ID'); }
+  id = id.trim();
+  if (!id || id.length > MAX_ID_LEN) throw new Error('非法 ID');
+  return id;
+}
+
+function pageOf(u) {
+  const n = Number(u.searchParams.get('page') || 1);
+  return Number.isFinite(n) ? Math.min(100000, Math.max(1, Math.trunc(n))) : 1;
+}
+
+function pageSizeOf(u, def = 20) {
+  const n = Number(u.searchParams.get('pageSize') || def);
+  return Number.isFinite(n) ? Math.min(100, Math.max(1, Math.trunc(n))) : def;
+}
+
+function asNumber(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** 单个 db 查询失败时降级，保证总览卡片不会因为某个后台能力未就绪而整体 500。 */
+async function safeValue(producer, fallback) {
+  try {
+    const v = await producer();
+    return v == null ? fallback : v;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 逐页拉取列表用于计数 / 内存过滤，带页数上限防止超大库拖慢请求。 */
+async function collectItems(fetchPage, maxPages = 20) {
+  const items = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const r = await fetchPage(page);
+    const batch = Array.isArray(r && r.items)
+      ? r.items
+      : Array.isArray(r && r.topics) ? r.topics : [];
+    items.push(...batch);
+    const size = Number(r && r.pageSize) || batch.length || 0;
+    if (batch.length === 0 || batch.length < size) break;
+  }
+  return items;
+}
+
+/** 兼容 db 层可能使用的隐藏标记命名。 */
+function isHiddenRecord(t) {
+  return Boolean(t && (t.hidden === true || t.hidden === 1 || t.status === 'hidden' || t.hiddenAt));
+}
+
+/** 用户列表二次脱敏：即便 db 层未来返回了凭证字段，API 也绝不外泄。 */
+function stripUserSecrets(user) {
+  if (!user || typeof user !== 'object') return user;
+  const out = { ...user };
+  const secretKeys = ['salt', 'pw', 'password', 'passwordHash', 'pwHash', 'hash', 'token', 'authToken'];
+  for (const k of secretKeys) delete out[k];
+  return out;
+}
+
+/**
+ * 统一审计写入：所有写操作成功后调用。
+ * actor 一律取 adminActor(req,u)，同时记 IP、依据与前后状态，随后触发看板 SSE 刷新。
+ */
+async function recordAudit(req, u, entry) {
+  const audit = {
+    actor: adminActor(req, u),
+    action: String((entry && entry.action) || ''),
+    targetType: String((entry && entry.targetType) || ''),
+    targetId: String(entry && entry.targetId != null ? entry.targetId : ''),
+    reason: cleanText(entry && entry.reason, 500),
+    basis: cleanText(entry && entry.basis, 500),
+    before: entry && entry.before != null ? entry.before : null,
+    after: entry && entry.after != null ? entry.after : null,
+    ip: clientIpOf(req),
+  };
+  await db.appendAudit(audit);
+  scheduleBroadcast();
+  return audit;
+}
+
+/** 读取自定义词库的有效（非注释、非空）行。 */
+function readCustomWords(raw) {
+  return String(raw || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+}
+
+/* ------------------------- 管理 API 路由 ------------------------- */
+
+/**
+ * 后台管理 API 分发。调用前已由 handleAdmin 完成 isAuthed 校验，
+ * 所有异常由 handleAdmin 的 try/catch 收敛成 400，不会冒泡成 500 或进程崩溃。
+ * @returns {Promise<void>}
+ */
+async function handleAdminApi(req, res, u) {
+  const p = u.pathname;
+  const method = req.method;
+
+  /* ---- 首页总览卡片 ---- */
+  if (p === '/api/admin/overview' && method === 'GET') {
+    const stats = buildStats();
+    const assets = (stats && stats.assets) || {};
+    const pending = await safeValue(
+      () => db.listReports({ status: 'pending', page: 1, pageSize: 1 }),
+      { total: 0 }
+    );
+    const now = Date.now();
+    const reports = await safeValue(
+      () => collectItems((page) => db.listReports({ page, pageSize: 100 }), 10),
+      []
+    );
+    const overdueReports = reports.filter((r) =>
+      r && OPEN_REPORT_STATUSES.includes(String(r.status)) &&
+      r.slaDueAt && new Date(r.slaDueAt).getTime() < now
+    ).length;
+    const topics = await safeValue(
+      () => collectItems((page) => db.listTopics({ page, pageSize: 100, includeHidden: true }), 20),
+      []
+    );
+    const users = await safeValue(
+      () => collectItems((page) => db.listUsersForAdmin({ page, pageSize: 100 }), 20),
+      []
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    return sendJson(res, 200, {
+      pendingReports: asNumber(pending && pending.total),
+      overdueReports,
+      hiddenTopics: topics.filter(isHiddenRecord).length,
+      bannedUsers: users.filter((x) => String((x && x.status) || '') === 'banned').length,
+      todayNewTopics: topics.filter((t) => String((t && t.createdAt) || '').slice(0, 10) === today).length,
+      totalTopics: asNumber(assets.forumTopics),
+      totalReplies: asNumber(assets.forumReplies),
+      totalUsers: asNumber(assets.users),
+      generatedAt: new Date().toISOString(),
+    });
+  }
+
+  /* ---- 举报工单 ---- */
+  if (p === '/api/admin/reports' && method === 'GET') {
+    const status = cleanText(u.searchParams.get('status'), 40) || undefined;
+    const type = cleanText(u.searchParams.get('type'), 40) || undefined;
+    return sendJson(res, 200, await db.listReports({
+      status, type, page: pageOf(u), pageSize: pageSizeOf(u),
+    }));
+  }
+
+  const ackMatch = p.match(/^\/api\/admin\/reports\/([^/]+)\/ack$/);
+  if (ackMatch && method === 'POST') {
+    const id = decodePathId(ackMatch[1]);
+    const body = await readAdminBody(req);
+    const before = await db.getReport(id);
+    if (!before) return sendJson(res, 404, { error: '工单不存在' });
+    const at = new Date().toISOString();
+    const actor = adminActor(req, u);
+    const assignee = cleanText(body && body.assignee, 100) || actor;
+    const timeline = [{ at, action: 'ack', note: '已受理', actor, assignee }];
+    await db.updateReport(id, { status: 'processing', acknowledgedAt: at, assignee, timeline });
+    const report = await db.getReport(id);
+    await recordAudit(req, u, {
+      action: 'ack_report', targetType: 'report', targetId: id,
+      reason: '受理举报工单', basis: `assignee=${assignee}`,
+      before: { status: before.status, assignee: before.assignee },
+      after: { status: 'processing', assignee },
+    });
+    return sendJson(res, 200, { ok: true, report });
+  }
+
+  const resolveMatch = p.match(/^\/api\/admin\/reports\/([^/]+)\/resolve$/);
+  if (resolveMatch && method === 'POST') {
+    const id = decodePathId(resolveMatch[1]);
+    const body = await readAdminBody(req);
+    const before = await db.getReport(id);
+    if (!before) return sendJson(res, 404, { error: '工单不存在' });
+    const action = cleanText(body && body.action, 40).toLowerCase();
+    if (!['resolve', 'resolved', 'reject', 'rejected'].includes(action)) {
+      return sendJson(res, 400, { error: 'action 必须为 resolve 或 reject' });
+    }
+    const rejected = action.startsWith('reject');
+    const status = rejected ? 'rejected' : 'resolved';
+    const at = new Date().toISOString();
+    const actor = adminActor(req, u);
+    const note = cleanText(body && body.note, 2000);
+    const basis = cleanText(body && body.basis, 500);
+    const resolution = {
+      action, note, basis,
+      reportedToAuthority: Boolean(body && body.reportedToAuthority),
+      notifyUser: Boolean(body && body.notifyUser),
+      resolvedAt: at,
+      actor,
+      status,
+    };
+    const timeline = [{
+      at,
+      action: rejected ? 'reject' : 'resolve',
+      note: note || (rejected ? '驳回举报' : '处置完成'),
+      actor,
+      basis,
+    }];
+    await db.updateReport(id, { status, resolution, resolvedAt: at, timeline });
+    const report = await db.getReport(id);
+    await recordAudit(req, u, {
+      action: rejected ? 'reject_report' : 'resolve_report',
+      targetType: 'report', targetId: id,
+      reason: note || (rejected ? '驳回举报' : '处置举报'),
+      basis,
+      before: { status: before.status, resolution: before.resolution || null },
+      after: { status, resolution },
+    });
+    return sendJson(res, 200, { ok: true, report });
+  }
+
+  const appealMatch = p.match(/^\/api\/admin\/reports\/([^/]+)\/appeal-review$/);
+  if (appealMatch && method === 'POST') {
+    const id = decodePathId(appealMatch[1]);
+    const body = await readAdminBody(req);
+    const before = await db.getReport(id);
+    if (!before) return sendJson(res, 404, { error: '工单不存在' });
+    const result = cleanText(body && body.result, 40).toLowerCase();
+    if (!result) return sendJson(res, 400, { error: '缺少 result' });
+    const restored = ['restore', 'restored', 'uphold', 'accept', 'accepted', 'sustain'].includes(result);
+    const status = restored ? 'restored' : 'resolved';
+    const at = new Date().toISOString();
+    const actor = adminActor(req, u);
+    const reviewNote = cleanText(body && body.reviewNote, 2000);
+    const previousAppeal = before.appeal && typeof before.appeal === 'object' ? before.appeal : {};
+    const appeal = {
+      ...previousAppeal,
+      reviewedAt: at, reviewedBy: actor, result, reviewNote, status,
+    };
+    const timeline = [{
+      at,
+      action: 'appeal_review',
+      note: reviewNote || (restored ? '申诉成立，恢复内容' : '申诉不成立，维持处置'),
+      actor,
+      result,
+    }];
+    await db.updateReport(id, { status, appeal, timeline });
+    const report = await db.getReport(id);
+    await recordAudit(req, u, {
+      action: 'appeal_review', targetType: 'report', targetId: id,
+      reason: reviewNote || '申诉复核',
+      basis: `result=${result}`,
+      before: { status: before.status, appeal: previousAppeal },
+      after: { status, appeal },
+    });
+    return sendJson(res, 200, { ok: true, report });
+  }
+
+  const reportDetail = p.match(/^\/api\/admin\/reports\/([^/]+)$/);
+  if (reportDetail && method === 'GET') {
+    const id = decodePathId(reportDetail[1]);
+    const report = await db.getReport(id);
+    if (!report) return sendJson(res, 404, { error: '工单不存在' });
+    return sendJson(res, 200, { report });
+  }
+
+  /* ---- 论坛内容管理 ---- */
+  if (p === '/api/admin/forum/topics' && method === 'GET') {
+    const category = cleanText(u.searchParams.get('category'), 40) || undefined;
+    const q = cleanText(u.searchParams.get('q'), 200).toLowerCase();
+    const includeHidden = u.searchParams.get('includeHidden') !== '0';
+    const page = pageOf(u);
+    const pageSize = pageSizeOf(u);
+    const all = await collectItems(
+      (pg) => db.listTopics({ category, page: pg, pageSize: 100, includeHidden }),
+      20
+    );
+    const filtered = q
+      ? all.filter((t) => [t && t.title, t && t.body, t && t.username]
+        .some((v) => String(v || '').toLowerCase().includes(q)))
+      : all;
+    const start = (page - 1) * pageSize;
+    return sendJson(res, 200, {
+      total: filtered.length, page, pageSize,
+      topics: filtered.slice(start, start + pageSize),
+    });
+  }
+
+  const contentAction = p.match(/^\/api\/admin\/forum\/(topics|replies)\/([^/]+)\/(hide|restore)$/);
+  if (contentAction && method === 'POST') {
+    const kind = contentAction[1] === 'topics' ? 'topic' : 'reply';
+    const id = decodePathId(contentAction[2]);
+    const verb = contentAction[3];
+    const body = await readAdminBody(req);
+    const actor = adminActor(req, u);
+    const reason = cleanText(body && body.reason, 500);
+    const basis = cleanText(body && body.basis, 500);
+    if (verb === 'hide' && !reason) {
+      return sendJson(res, 400, { error: '请填写处置理由' });
+    }
+    const meta = { actor, reason, basis, ip: clientIpOf(req) };
+    let beforeSnapshot = null;
+    if (kind === 'topic') {
+      try { beforeSnapshot = await db.getTopic(id, { includeHidden: true }); }
+      catch { beforeSnapshot = null; }
+    }
+    const fnName = `${verb === 'hide' ? 'adminHide' : 'adminRestore'}${kind === 'topic' ? 'Topic' : 'Reply'}`;
+    const fn = db[fnName];
+    if (typeof fn !== 'function') throw new Error(`db.${fnName} 未实现`);
+    const result = await fn(id, meta);
+    const after = (result && (result.topic || result.reply)) || null;
+    await recordAudit(req, u, {
+      action: `${verb}_${kind}`,
+      targetType: kind,
+      targetId: id,
+      reason,
+      basis,
+      before: (result && result.previous) != null ? result.previous : beforeSnapshot,
+      after,
+    });
+    return sendJson(res, 200, {
+      ok: true,
+      [kind]: after,
+      previous: (result && result.previous) != null ? result.previous : null,
+    });
+  }
+
+  const topicDetail = p.match(/^\/api\/admin\/forum\/topics\/([^/]+)$/);
+  if (topicDetail && method === 'GET') {
+    const id = decodePathId(topicDetail[1]);
+    const full = await db.getTopic(id, { includeHidden: true });
+    if (!full) return sendJson(res, 404, { error: '主题不存在' });
+    const { replies = [], ...topic } = full;
+    return sendJson(res, 200, { topic, replies });
+  }
+
+  /* ---- 用户管理 ---- */
+  if (p === '/api/admin/users' && method === 'GET') {
+    const q = cleanText(u.searchParams.get('q'), 100) || undefined;
+    const r = await db.listUsersForAdmin({ q, page: pageOf(u), pageSize: pageSizeOf(u) });
+    const items = Array.isArray(r && r.items) ? r.items.map(stripUserSecrets) : [];
+    return sendJson(res, 200, {
+      total: Number(r && r.total) || 0,
+      page: Number(r && r.page) || pageOf(u),
+      pageSize: Number(r && r.pageSize) || pageSizeOf(u),
+      items,
+    });
+  }
+
+  const userStatusMatch = p.match(/^\/api\/admin\/users\/([^/]+)\/status$/);
+  if (userStatusMatch && method === 'POST') {
+    const uid = decodePathId(userStatusMatch[1]);
+    const body = await readAdminBody(req);
+    const status = cleanText(body && body.status, 20).toLowerCase();
+    if (!['active', 'restricted', 'banned'].includes(status)) {
+      return sendJson(res, 400, { error: 'status 必须为 active / restricted / banned' });
+    }
+    const until = cleanText(body && body.until, 60);
+    const reason = cleanText(body && body.reason, 500);
+    const actor = adminActor(req, u);
+    let before = null;
+    try { before = await db.adminUserStatus(uid); } catch { before = null; }
+    const changed = await db.setUserStatus(uid, { status, until, reason, actor });
+    const after = changed || { status, statusUntil: until, statusReason: reason };
+    await recordAudit(req, u, {
+      action: 'user_status', targetType: 'user', targetId: uid,
+      reason, basis: status, before, after,
+    });
+    return sendJson(res, 200, { ok: true, status: after });
+  }
+
+  /* ---- 审计日志 ---- */
+  if (p === '/api/admin/audit' && method === 'GET') {
+    const action = cleanText(u.searchParams.get('action'), 60) || undefined;
+    return sendJson(res, 200, await db.listAudit({
+      action, page: pageOf(u), pageSize: pageSizeOf(u),
+    }));
+  }
+
+  /* ---- 违禁词库 ---- */
+  if (p === '/api/admin/moderation/words' && method === 'GET') {
+    let raw = '';
+    try { raw = fs.readFileSync(WORDS_FILE, 'utf8'); } catch { raw = ''; }
+    return sendJson(res, 200, { builtin: BUILTIN_WORDS, custom: readCustomWords(raw) });
+  }
+
+  if (p === '/api/admin/moderation/words' && method === 'PUT') {
+    const body = await readAdminBody(req);
+    if (!body || !Array.isArray(body.custom)) {
+      return sendJson(res, 400, { error: 'custom 必须是字符串数组' });
+    }
+    const words = [];
+    for (const item of body.custom) {
+      const w = String(item == null ? '' : item).trim();
+      if (!w) continue;
+      if (/[\r\n]/.test(w)) return sendJson(res, 400, { error: '每个词不能包含换行' });
+      if (w.length > 50) return sendJson(res, 400, { error: '每个词长度不能超过 50 字' });
+      words.push(w);
+    }
+    if (words.length > 2000) return sendJson(res, 400, { error: '词库最多 2000 条' });
+    let raw = '';
+    try { raw = fs.readFileSync(WORDS_FILE, 'utf8'); } catch { raw = ''; }
+    const before = readCustomWords(raw);
+    // 保留原有 # 注释头（说明 / 类别参考 / 示例），再追加管理员维护的词
+    const header = String(raw)
+      .split(/\r?\n/)
+      .filter((l) => l.trim().startsWith('#'))
+      .map((l) => l.replace(/\s+$/, ''))
+      .join('\n');
+    const stamp = `# 由管理员后台更新于 ${new Date().toISOString()}`;
+    const content = [header, stamp, ...words].filter(Boolean).join('\n') + '\n';
+    await fsp.mkdir(path.dirname(WORDS_FILE), { recursive: true });
+    await fsp.writeFile(WORDS_FILE, content, 'utf8');
+    await recordAudit(req, u, {
+      action: 'update_words', targetType: 'moderation', targetId: 'banned-words',
+      reason: '更新违禁词库', basis: `count=${words.length}`,
+      before: { custom: before }, after: { custom: words },
+    });
+    return sendJson(res, 200, {
+      ok: true,
+      count: words.length,
+      // moderation.mjs 的 getRoot() 会缓存 Trie 且不导出 reload，
+      // 因此这里如实告知调用方需要重启服务才能生效。
+      note: '词库已写入；moderation.mjs 会缓存词库且未提供 reload，重启服务后生效',
+    });
+  }
+
+  /* ---- 合规配置 ---- */
+  if (p === '/api/admin/compliance' && method === 'GET') {
+    const config = await db.getComplianceConfig();
+    return sendJson(res, 200, config || {});
+  }
+
+  if (p === '/api/admin/compliance' && method === 'PUT') {
+    const patch = await readAdminBody(req);
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      return sendJson(res, 400, { error: '请求体必须是配置对象' });
+    }
+    const before = await db.getComplianceConfig();
+    const updated = await db.setComplianceConfig(patch);
+    const after = updated || patch;
+    await recordAudit(req, u, {
+      action: 'update_compliance', targetType: 'config', targetId: 'compliance',
+      reason: '更新合规配置', basis: Object.keys(patch).join(','),
+      before: before || null, after,
+    });
+    return sendJson(res, 200, { ok: true, config: after });
+  }
+
+  /* ---- 站点公告 ---- */
+  if (p === '/api/admin/announcements' && method === 'GET') {
+    const items = await db.listAnnouncements();
+    return sendJson(res, 200, { items: Array.isArray(items) ? items : [] });
+  }
+
+  if (p === '/api/admin/announcements' && method === 'POST') {
+    const body = await readAdminBody(req);
+    const title = cleanText(body && body.title, 200);
+    const text = cleanText(body && body.body, 5000);
+    if (!title || !text) return sendJson(res, 400, { error: '标题和正文不能为空' });
+    const author = adminActor(req, u);
+    const item = await db.createAnnouncement({ title, body: text, author });
+    await recordAudit(req, u, {
+      action: 'create_announcement', targetType: 'announcement',
+      targetId: item && item.id != null ? item.id : '',
+      reason: '发布公告', basis: title,
+      before: null, after: item || { title, body: text, author },
+    });
+    return sendJson(res, 201, { ok: true, announcement: item || null });
+  }
+
+  return sendJson(res, 404, { error: 'not found' });
+}
+
 /* ------------------------- 路由分发 ------------------------- */
 
 const DASHBOARD_HTML = readDashboardHtml();
@@ -298,21 +908,36 @@ function readDashboardHtml() {
 export async function handleAdmin(req, res, u) {
   const p = u.pathname;
 
-  // 登录
+  // 登录：operator 为审计日志里的「谁」，默认 admin
   if (p === '/api/admin/login' && req.method === 'POST') {
-    let body = '';
-    for await (const c of req) body += c;
-    let token = '';
-    try { token = JSON.parse(body).token || ''; } catch {}
-    if (token === adminToken) {
-      setCookie(res, '1', 60 * 60 * 24 * 30);
-      return sendJson(res, 200, { ok: true });
+    let body;
+    try {
+      body = await readAdminBody(req);
+    } catch (e) {
+      return sendJson(res, 400, { error: e.message });
     }
-    return sendJson(res, 401, { ok: false, error: '令牌错误' });
+    const token = cleanText(body && body.token, 512);
+    if (token !== adminToken) return sendJson(res, 401, { ok: false, error: '令牌错误' });
+    const operator = String((body && body.operator) || '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .trim()
+      .slice(0, 64) || 'admin';
+    const sid = crypto.randomBytes(24).toString('base64url');
+    pruneSessions();
+    adminSessions.set(sid, {
+      operator,
+      loginAt: Date.now(),
+      lastSeenAt: Date.now(),
+      ip: clientIpOf(req),
+    });
+    setCookie(res, sid, 60 * 60 * 24 * 30);
+    return sendJson(res, 200, { ok: true, operator });
   }
 
-  // 登出
+  // 登出：先销毁服务端会话，再清 cookie（否则旧 sid 还能继续用）
   if (p === '/api/admin/logout') {
+    const sid = cookieValue(req, 'admin_sid');
+    if (sid) adminSessions.delete(sid);
     setCookie(res, '', 0);
     return sendJson(res, 200, { ok: true });
   }
@@ -335,10 +960,20 @@ export async function handleAdmin(req, res, u) {
     return;
   }
 
-  // 统计数据
+  // 统计数据（返回结构保持不变，原看板前端依赖它）
   if (p === '/api/admin/stats') {
     if (!isAuthed(req, u)) return sendJson(res, 401, { error: '未授权' });
     return sendJson(res, 200, buildStats());
+  }
+
+  // 管理 API 统一分发：先鉴权，再进 try/catch，异常一律收敛成 400
+  if (p.startsWith('/api/admin/')) {
+    if (!isAuthed(req, u)) return sendJson(res, 401, { error: '未授权' });
+    try {
+      return await handleAdminApi(req, res, u);
+    } catch (e) {
+      return sendJson(res, 400, { error: (e && e.message) || '操作失败' });
+    }
   }
 
   // 看板页

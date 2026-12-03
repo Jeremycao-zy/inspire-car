@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>灵感改装 · 运营看板</title>
+<title>灵感改装 · 管理后台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Ctext x='16' y='22' font-size='14' text-anchor='middle' fill='%23fff'%3EIC%3C/text%3E%3C/svg%3E">
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:#0b1120;color:#e2e8f0;padding:22px}
@@ -11,9 +12,22 @@ a{color:#60a5fa}
 .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;flex-wrap:wrap;gap:10px}
 .topbar h1{font-size:19px;margin:0;font-weight:600}
 .topbar .sub{color:#94a3b8;font-size:12px;margin-top:3px}
+.topbar-right{display:flex;align-items:center;gap:10px}
+.envtag{font-size:11px;color:#67e8f9;border:1px solid #0e7490;background:#0c2d3a;border-radius:999px;padding:3px 10px}
 .btn{background:#334155;color:#e2e8f0;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-size:13px}
 .btn:hover{background:#475569}
+.btn.primary{background:#2563eb;color:#fff}
+.btn.primary:hover{background:#1d4ed8}
+.btn.danger{background:#b91c1c;color:#fff}
+.btn.danger:hover{background:#dc2626}
+.btn.ghost{background:transparent;border:1px solid #334155}
+.btn.ghost:hover{background:#273449}
+.btn.sm{padding:5px 10px;font-size:12px;border-radius:7px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px}
+.cards.small{grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:0}
+.cards.small .card{padding:13px}
+.cards.small .card .v{font-size:22px}
 .card{background:#1e293b;border:1px solid #273449;border-radius:14px;padding:16px}
 .card .k{font-size:12px;color:#94a3b8}
 .card .v{font-size:26px;font-weight:600;margin-top:6px;color:#f8fafc}
@@ -21,10 +35,15 @@ a{color:#60a5fa}
 .card.real{border-color:#0e7490;background:linear-gradient(180deg,#0c2d3a,#1e293b)}
 .card.real .k{color:#67e8f9}
 .card.real .v{color:#a5f3fc}
+.card.alert{border-color:#b91c1c;background:linear-gradient(180deg,#3b1114,#1e293b)}
+.card.alert .k{color:#fca5a5}
+.card.alert .v{color:#fecaca}
 .card .note{font-size:11px;color:#64748b;margin-top:6px;line-height:1.4}
 .section{background:#1e293b;border:1px solid #273449;border-radius:14px;padding:18px;margin-bottom:18px}
-.section h2{font-size:15px;margin:0 0 14px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.section h2{font-size:15px;margin:0 0 14px;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .section h2 .hint{font-size:12px;color:#64748b;font-weight:400}
+.section h3{font-size:13px;color:#cbd5e1;font-weight:600;margin:18px 0 8px}
+.section h3:first-child{margin-top:0}
 /* 柱状图 */
 .chart{display:flex;align-items:flex-end;gap:6px;height:150px;padding-top:10px}
 .bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
@@ -47,6 +66,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #273449;white-space:nowrap}
 th{color:#94a3b8;font-weight:500;font-size:12px}
 td.path,td.ua{white-space:normal;max-width:280px}
+td.wrap{white-space:normal;min-width:180px;max-width:320px;word-break:break-word;line-height:1.5}
 .tag{display:inline-block;background:#0ea5e9;color:#04263a;border-radius:6px;padding:1px 7px;font-size:11px;margin:1px}
 .muted{color:#64748b}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
@@ -55,86 +75,1696 @@ td.path,td.ua{white-space:normal;max-width:280px}
 .live.on{color:#34d399}
 .live.off{color:#fbbf24}
 .live.poll{color:#60a5fa}
+/* 侧栏与布局 */
+.layout{display:flex;gap:18px;align-items:flex-start}
+.sidebar{width:210px;flex:none;position:sticky;top:22px;max-height:calc(100vh - 44px);overflow:auto;background:#111c30;border:1px solid #273449;border-radius:14px;padding:12px}
+.content{flex:1;min-width:0}
+.view[hidden]{display:none!important}
+.side-summary{background:#0f172a;border:1px solid #273449;border-radius:10px;padding:10px 12px;margin-bottom:14px}
+.side-summary .st{font-size:11px;color:#94a3b8;margin-bottom:6px}
+.side-summary .sn{display:flex;justify-content:space-between;font-size:12px;gap:6px}
+.side-summary .sn .hot{color:#fca5a5;font-weight:700}
+.navgroup{margin-bottom:14px}
+.navgroup h3{font-size:11px;color:#64748b;font-weight:600;letter-spacing:.08em;margin:0 0 6px;padding-left:8px;text-transform:uppercase}
+.navlist{display:flex;flex-direction:column;gap:2px}
+.nav{display:flex;align-items:center;gap:6px;width:100%;background:transparent;border:0;color:#94a3b8;padding:8px 10px;border-radius:9px;cursor:pointer;font-size:13px;text-align:left;white-space:nowrap}
+.nav:hover{background:#273449;color:#e2e8f0}
+.nav.active{background:#1d4ed8;color:#fff;font-weight:600}
+.nav .badge{margin-left:auto}
+.badge{display:inline-block;min-width:18px;padding:1px 6px;border-radius:999px;background:#273449;color:#94a3b8;font-size:11px;line-height:1.5;text-align:center}
+.badge.info{background:#0e7490;color:#a5f3fc}
+.badge.warn{background:#78350f;color:#fde68a}
+.badge.hot{background:#dc2626;color:#fff;box-shadow:0 0 0 2px rgba(220,38,38,.25);font-weight:700}
+.nav.active .badge{background:rgba(255,255,255,.2);color:#fff}
+@media(max-width:860px){
+  body{padding:14px}
+  .layout{display:block}
+  .sidebar{width:auto;position:static;max-height:none;overflow-x:auto;margin-bottom:14px;padding:10px;border-radius:12px}
+  .side-summary{display:none}
+  .navgroup{margin-bottom:0;display:inline-flex;align-items:center;gap:6px;vertical-align:top}
+  .navgroup h3{display:none}
+  .navlist{flex-direction:row;gap:6px}
+  .nav{width:auto;padding:8px 12px;border:1px solid #273449}
+  #nav{display:flex;flex-direction:row;gap:10px;min-width:max-content}
+}
+/* 工具条 / 表单 / 提示 */
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+input,select,textarea{background:#0f172a;border:1px solid #334155;color:#e2e8f0;border-radius:8px;padding:7px 10px;font-size:13px;outline:none;font-family:inherit;max-width:100%}
+input:focus,select:focus,textarea:focus{border-color:#3b82f6}
+textarea{resize:vertical;line-height:1.6}
+input[type=date]{color-scheme:dark}
+.notice{background:#0c2d3a;border:1px solid #0e7490;color:#a5f3fc;padding:10px 12px;border-radius:10px;font-size:12px;line-height:1.7;margin-bottom:14px}
+.notice.warn{background:#3b2410;border-color:#b45309;color:#fcd34d}
+.notice.danger{background:#3b1114;border-color:#b91c1c;color:#fecaca}
+.notice strong{color:inherit}
+.status{min-height:18px;font-size:12px;color:#94a3b8;margin-bottom:10px;line-height:1.6}
+.status.err{color:#fca5a5}
+.empty{color:#64748b;font-size:13px;padding:14px 4px}
+.tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid #273449;border-radius:10px}
+.tblwrap table{min-width:640px}
+.row-actions{display:flex;gap:6px;flex-wrap:wrap}
+.pill{display:inline-block;border-radius:6px;padding:1px 7px;font-size:11px;white-space:nowrap}
+.pill.red{background:#7f1d1d;color:#fecaca}
+.pill.green{background:#064e3b;color:#a7f3d0}
+.pill.amber{background:#78350f;color:#fde68a}
+.pill.blue{background:#1e3a8a;color:#bfdbfe}
+.pill.gray{background:#273449;color:#cbd5e1}
+tr.overdue td{background:rgba(220,38,38,.10)}
+tr.overdue td:first-child{box-shadow:inset 3px 0 0 #dc2626}
+.pager{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;font-size:12px;color:#94a3b8}
+.detailbox{background:#0f172a;border:1px solid #273449;border-radius:10px;padding:12px;margin-bottom:10px;font-size:13px;line-height:1.75;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:6px 10px;font-size:13px;margin:0 0 12px}
+.kv dt{color:#94a3b8}
+.kv dd{margin:0;word-break:break-word;white-space:pre-wrap}
+.timeline{border-left:2px solid #334155;margin:6px 0 0 6px;padding:0 0 0 14px;list-style:none}
+.timeline li{margin-bottom:12px}
+.timeline .tl-t{font-size:12px;color:#67e8f9}
+.timeline .tl-n{font-size:13px;color:#cbd5e1;margin-top:3px;white-space:pre-wrap;word-break:break-word}
+details{border:1px solid #273449;border-radius:10px;background:#0f172a;margin-bottom:8px;padding:0 12px}
+details summary{cursor:pointer;padding:10px 0;font-size:13px;color:#cbd5e1}
+details[open] summary{border-bottom:1px solid #273449;margin-bottom:10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:12px}
+.chip{background:#1e293b;border:1px solid #334155;border-radius:6px;padding:2px 8px;font-size:12px;color:#94a3b8}
+.tiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px}
+.tier{background:#0f172a;border:1px solid #273449;border-radius:10px;padding:12px}
+.tier .tt{font-size:13px;font-weight:600;color:#e2e8f0;margin-bottom:6px}
+.tier .tb{font-size:12px;color:#94a3b8;line-height:1.7}
+/* toast */
+#toast{position:fixed;right:18px;bottom:18px;z-index:80;display:flex;flex-direction:column;gap:8px;max-width:min(360px,90vw)}
+.toast{background:#1e293b;border:1px solid #334155;border-left:3px solid #3b82f6;padding:10px 14px;border-radius:10px;font-size:13px;line-height:1.6;box-shadow:0 10px 30px rgba(0,0,0,.45);word-break:break-word}
+.toast.ok{border-left-color:#34d399}
+.toast.err{border-left-color:#f87171;color:#fecaca}
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(2,6,23,.74);z-index:60;display:flex;align-items:center;justify-content:center;padding:16px}
+.modal[hidden]{display:none!important}
+.modal-box{background:#1e293b;border:1px solid #334155;border-radius:14px;width:min(660px,100%);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 24px 70px rgba(0,0,0,.6)}
+.modal-head{padding:15px 18px;border-bottom:1px solid #273449;font-size:15px;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.modal-body{padding:16px 18px;overflow:auto}
+.modal-foot{padding:13px 18px;border-top:1px solid #273449;display:flex;justify-content:flex-end;gap:8px}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:12px;color:#cbd5e1;margin-bottom:5px}
+.field .req{color:#f87171}
+.field input,.field select,.field textarea{width:100%}
+.field .help{font-size:11px;color:#64748b;margin-top:4px;line-height:1.6}
+.field.check{display:flex;gap:8px;align-items:flex-start}
+.field.check input{width:auto;margin-top:3px;flex:none}
+.field.check label{margin:0;font-size:13px}
 </style>
 </head>
 <body>
 <div class="topbar">
   <div>
-    <h1>灵感改装 · 运营看板</h1>
+    <h1>灵感改装 · 管理后台</h1>
     <div class="sub" id="sub">加载中… <span id="live" class="live off">● 连接中</span></div>
   </div>
-  <button class="btn" id="logout">退出登录</button>
+  <div class="topbar-right"><span class="envtag">运营控制台</span><button class="btn" id="logout">退出登录</button></div>
 </div>
 
-<div class="cards" id="kpi"></div>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="side-summary" id="sideSummary"><div class="st">合规待办</div><div class="sn"><span>待处理 —</span><span>超时 —</span></div></div>
+    <nav id="nav">
+      <div class="navgroup"><h3>总览</h3><div class="navlist">
+        <button class="nav active" data-act="nav" data-section="dashboard">运营看板<span class="badge" data-badge="dashboard" hidden></span></button>
+      </div></div>
+      <div class="navgroup"><h3>内容治理</h3><div class="navlist">
+        <button class="nav" data-act="nav" data-section="topics">帖子管理<span class="badge" data-badge="topics" hidden></span></button>
+        <button class="nav" data-act="nav" data-section="replies">回复管理<span class="badge" data-badge="replies" hidden></span></button>
+        <button class="nav" data-act="nav" data-section="review">内容审核<span class="badge" data-badge="review" hidden></span></button>
+      </div></div>
+      <div class="navgroup"><h3>合规</h3><div class="navlist">
+        <button class="nav" data-act="nav" data-section="reports">举报与投诉工单<span class="badge" data-badge="reports" hidden></span></button>
+        <button class="nav" data-act="nav" data-section="sanctions">违规处置<span class="badge" data-badge="sanctions" hidden></span></button>
+        <button class="nav" data-act="nav" data-section="appeals">申诉复核<span class="badge" data-badge="appeals" hidden></span></button>
+      </div></div>
+      <div class="navgroup"><h3>账号</h3><div class="navlist">
+        <button class="nav" data-act="nav" data-section="users">用户与权限<span class="badge" data-badge="users" hidden></span></button>
+      </div></div>
+      <div class="navgroup"><h3>记录与配置</h3><div class="navlist">
+        <button class="nav" data-act="nav" data-section="audit">操作审计日志</button>
+        <button class="nav" data-act="nav" data-section="words">敏感词库</button>
+        <button class="nav" data-act="nav" data-section="compliance">合规资料</button>
+        <button class="nav" data-act="nav" data-section="announcements">公告管理</button>
+      </div></div>
+    </nav>
+  </aside>
 
-<div class="section">
-  <h2>近 14 天访问趋势 <span class="hint">蓝柱=访问量，悬停看独立IP</span></h2>
-  <div class="chart" id="chart"></div>
+  <main class="content">
+    <!-- ==================== 运营看板（原有内容完整保留） ==================== -->
+    <section class="view" id="sec-dashboard">
+      <div class="section">
+        <h2>合规概览 <span class="hint">来自 /api/admin/overview · 切换版块时刷新</span></h2>
+        <div class="cards small" id="complianceOverview"></div>
+        <div class="status" id="status-dashboard" style="margin-top:10px;margin-bottom:0"></div>
+      </div>
+      <div class="cards" id="kpi"></div>
+      <div class="section">
+        <h2>近 14 天访问趋势 <span class="hint">蓝柱=访问量，悬停看独立IP</span></h2>
+        <div class="chart" id="chart"></div>
+      </div>
+      <div class="grid2">
+        <div class="section">
+          <h2>24 小时活跃分布 <span class="hint">北京时区 · 粉柱=当前小时</span></h2>
+          <div class="chart chart24" id="chart24"></div>
+        </div>
+        <div class="section">
+          <h2>访问端分布 <span class="hint">手机 / 电脑 / 爬虫</span></h2>
+          <div id="devices"></div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="section">
+          <h2>热门页面 <span class="hint">按访问次数</span></h2>
+          <div class="tblwrap"><table id="topPages"><thead><tr><th>页面</th><th>访问</th></tr></thead><tbody></tbody></table></div>
+        </div>
+        <div class="section">
+          <h2>最近访客 <span class="hint">最新 25 条</span></h2>
+          <div class="tblwrap"><table id="recent"><thead><tr><th>时间</th><th>IP</th><th>页面</th><th>来源/浏览器</th></tr></thead><tbody></tbody></table></div>
+        </div>
+      </div>
+      <div class="section">
+        <h2>用户资产 <span class="hint">来自业务数据</span></h2>
+        <div class="cards" id="assets" style="margin-bottom:14px"></div>
+        <div class="grid2">
+          <div>
+            <h3 style="font-size:13px;color:#94a3b8;font-weight:500">最近注册用户</h3>
+            <div class="tblwrap"><table id="recentUsers"><thead><tr><th>用户名</th><th>邮箱/手机</th></tr></thead><tbody></tbody></table></div>
+          </div>
+          <div>
+            <h3 style="font-size:13px;color:#94a3b8;font-weight:500">最近方案</h3>
+            <div class="tblwrap"><table id="recentPlans"><thead><tr><th>用户ID</th><th>更新时间</th></tr></thead><tbody></tbody></table></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 帖子管理 ==================== -->
+    <section class="view" id="sec-topics" hidden>
+      <div class="section">
+        <h2>帖子管理 <span class="hint">软删除保留原文快照 · 可恢复 · 全程留痕</span></h2>
+        <div class="notice">「删除（下架）」为<strong>软删除</strong>：内容将被隐藏并保留原文快照，可随时恢复，不会物理擦除。每次下架/恢复都会写入不可删除的操作审计日志，处置原因与依据必填。</div>
+        <div class="toolbar">
+          <input type="text" data-filter="topics.q" placeholder="搜索标题 / 正文 / 作者" style="width:230px" aria-label="搜索帖子">
+          <select data-filter-select="topics.category" aria-label="分类筛选">
+            <option value="">全部分类</option><option value="chat">改装交流</option><option value="help">求助</option><option value="show">展示</option>
+          </select>
+          <button class="btn sm ghost" data-act="retry" data-key="topics">刷新</button>
+        </div>
+        <div class="status" id="status-topics"></div>
+        <div id="body-topics"></div>
+        <div class="pager" id="pager-topics"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 回复管理 ==================== -->
+    <section class="view" id="sec-replies" hidden>
+      <div class="section">
+        <h2>回复管理 <span class="hint">按帖子聚合 · 支持按 topicId 过滤</span></h2>
+        <div class="notice">回复列表由 <code>GET /api/admin/forum/topics</code> 与 <code>GET /api/admin/forum/topics/:id</code> 聚合得到（当前后端契约未提供独立回复列表接口）。填写帖子 ID 可只查看该帖下的回复。删除（下架）与恢复同样为软删除，需填写原因与依据。</div>
+        <div class="toolbar">
+          <input type="text" data-filter="replies.topicId" placeholder="按 topicId 过滤（留空=全部）" style="width:250px" aria-label="帖子 ID">
+          <button class="btn sm ghost" data-act="retry" data-key="replies">刷新</button>
+        </div>
+        <div class="status" id="status-replies"></div>
+        <div id="body-replies"></div>
+        <div class="pager" id="pager-replies"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 内容审核 ==================== -->
+    <section class="view" id="sec-review" hidden>
+      <div class="section">
+        <h2>内容审核 <span class="hint">只读视图 · 近 24 小时</span></h2>
+        <div class="notice">本平台采用<strong>「即时发布 + 敏感词前置拦截 + 举报后置处置」</strong>机制：《网络信息内容生态治理规定》未要求普通 UGC 社区对用户内容先审后发，平台通过发布环节敏感词拦截、发布后巡查与举报处置履行内容管理义务。本版块仅提供只读巡查视图，<strong>不提供也不启用「先审后发」开关</strong>。</div>
+        <div class="toolbar"><button class="btn sm ghost" data-act="retry" data-key="review">刷新巡查数据</button></div>
+        <div class="status" id="status-review"></div>
+        <div id="body-review"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 举报与投诉工单 ==================== -->
+    <section class="view" id="sec-reports" hidden>
+      <div class="section">
+        <h2>举报与投诉工单 <span class="hint">SLA：紧急 24 小时 / 普通 3 个工作日</span></h2>
+        <div class="notice warn">涉嫌危害国家安全、淫秽色情、暴力恐怖等违法内容须 <strong>24 小时内</strong>核实处理；其他违规内容 <strong>3 个工作日内</strong>完成初核。已超过 SLA 到期时间且未办结的工单整行标红。</div>
+        <div class="toolbar">
+          <select data-filter-select="reports.status" aria-label="状态筛选">
+            <option value="">全部状态</option><option value="pending">待处理</option><option value="processing">处理中</option><option value="resolved">已处置</option><option value="rejected">已驳回</option><option value="appealed">申诉中</option><option value="restored">已恢复</option>
+          </select>
+          <select data-filter-select="reports.type" aria-label="类型筛选">
+            <option value="">全部类型</option><option value="content">内容举报</option><option value="copyright">版权投诉</option><option value="minor">涉未成年人</option><option value="other">其他</option>
+          </select>
+          <button class="btn sm ghost" data-act="retry" data-key="reports">刷新</button>
+        </div>
+        <div class="status" id="status-reports"></div>
+        <div id="body-reports"></div>
+        <div class="pager" id="pager-reports"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 违规处置 ==================== -->
+    <section class="view" id="sec-sanctions" hidden>
+      <div class="section">
+        <h2>违规处置 <span class="hint">依据《社区内容守则》第六章</span></h2>
+        <div class="notice danger"><strong>付费权益人工确认（守则 6.1 / 7.2 承诺）：</strong>限制功能的付费会员<strong>保留会员资格与剩余额度</strong>，<strong>限制期不计入订阅有效期</strong>（须顺延）；若封禁或限制系误判，经申诉复核确认后<strong>恢复账号并补足受限期间的权益</strong>。执行处置前请人工核对目标账号的付费状态，并在处置说明中记录权益处理方式。</div>
+        <div class="tiers">
+          <div class="tier"><div class="tt">轻微违规 · 首次发生</div><div class="tb">提示整改、删除违规内容。保留原文快照，告知理由与依据。</div></div>
+          <div class="tier"><div class="tt">重复违规 · 情节较重</div><div class="tb">限制功能（禁止上传 / 生成 / 分享）7–30 日。付费会员额度保留、订阅期顺延。</div></div>
+          <div class="tier"><div class="tt">严重违规 · 涉及违法</div><div class="tb">立即封禁账号、删除全部相关内容、保存记录并向主管部门报告。</div></div>
+          <div class="tier"><div class="tt">造成损失</div><div class="tb">依法追究民事、行政乃至刑事责任，并配合主管部门调查取证。</div></div>
+        </div>
+        <div class="status" id="status-sanctions"></div>
+        <div id="body-sanctions"></div>
+        <h3>对用户执行处置</h3>
+        <div class="notice">填写用户 UID 或用户名后跳转到「用户与权限」版块，在那里填写起止日期 / 原因并完成二次确认后执行。所有处置均写入审计日志。</div>
+        <div class="toolbar">
+          <input type="text" id="sanctionUid" placeholder="用户 UID 或用户名" style="width:230px" aria-label="用户 UID">
+          <select id="sanctionAction" aria-label="处置动作">
+            <option value="user-restrict">限制功能 7–30 日</option><option value="user-ban">封禁账号</option><option value="user-active">恢复正常</option>
+          </select>
+          <button class="btn primary sm" data-act="sanction-goto">前往用户与权限执行处置</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 申诉复核 ==================== -->
+    <section class="view" id="sec-appeals" hidden>
+      <div class="section">
+        <h2>申诉复核 <span class="hint">status = appealed</span></h2>
+        <div class="notice warn">守则 7.2 承诺：用户可在收到处置通知后 <strong>15 日内</strong>提交申诉及证明材料，平台在收到申诉后 <strong>7 个工作日内</strong>复核并告知结果；涉及付费会员被误判的，复核确认后<strong>恢复账号并补足受限期间的权益</strong>。复核说明必填，结果写入工单时间线与审计日志。</div>
+        <div class="toolbar"><button class="btn sm ghost" data-act="retry" data-key="appeals">刷新</button></div>
+        <div class="status" id="status-appeals"></div>
+        <div id="body-appeals"></div>
+        <div class="pager" id="pager-appeals"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 用户与权限 ==================== -->
+    <section class="view" id="sec-users" hidden>
+      <div class="section">
+        <h2>用户与权限 <span class="hint">手机号已脱敏 · 不展示凭据字段</span></h2>
+        <div class="notice">封禁与限制功能属高影响操作，需二次确认并填写原因；限制功能须填写起止日期且时长在 7–30 日之间。执行前请核对付费会员权益（守则 6.1）。页面仅渲染白名单字段，任何 salt / 密码 / 令牌类字段一律过滤，不进入 DOM。</div>
+        <div class="toolbar">
+          <input type="text" data-filter="users.q" placeholder="搜索用户名 / 手机号 / UID" style="width:240px" aria-label="搜索用户">
+          <button class="btn sm ghost" data-act="retry" data-key="users">刷新</button>
+        </div>
+        <div class="status" id="status-users"></div>
+        <div id="body-users"></div>
+        <div class="pager" id="pager-users"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 操作审计日志 ==================== -->
+    <section class="view" id="sec-audit" hidden>
+      <div class="section">
+        <h2>操作审计日志 <span class="hint">追加写入 · 只读</span></h2>
+        <div class="notice danger"><strong>审计日志追加写入、不可编辑或删除，法定留存不少于 6 个月。</strong>本页面仅提供查询与导出，不提供任何修改或删除入口。</div>
+        <div class="toolbar">
+          <input type="text" data-filter="audit.action" placeholder="按 action 筛选（如 hide_topic）" style="width:240px" aria-label="动作筛选">
+          <button class="btn sm ghost" data-act="retry" data-key="audit">刷新</button>
+          <button class="btn sm primary" data-act="audit-export">导出 CSV</button>
+        </div>
+        <div class="status" id="status-audit"></div>
+        <div id="body-audit"></div>
+        <div class="pager" id="pager-audit"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 敏感词库 ==================== -->
+    <section class="view" id="sec-words" hidden>
+      <div class="section">
+        <h2>敏感词库 <span class="hint">内置词只读 · 自定义词可编辑</span></h2>
+        <div class="notice">内置词按类别折叠展示（只显示数量与分组，点击展开查看词条）。自定义词一行一个，保存后写入配置；词库可能被服务进程缓存，<strong>重启服务后生效</strong>。</div>
+        <div class="status" id="status-words"></div>
+        <div id="body-words"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 合规资料 ==================== -->
+    <section class="view" id="sec-compliance" hidden>
+      <div class="section">
+        <h2>合规资料 <span class="hint">仅公示已取得的资质与真实联系渠道</span></h2>
+        <div class="notice">以下字段将用于站点页脚等公开位置的合规公示，请勿填写尚未取得或无法核验的资质信息。保存为部分更新（PUT）。</div>
+        <div class="status" id="status-compliance"></div>
+        <div id="body-compliance"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 公告管理 ==================== -->
+    <section class="view" id="sec-announcements" hidden>
+      <div class="section">
+        <h2>公告管理 <span class="hint">列表 + 新建</span></h2>
+        <div class="status" id="status-announcements"></div>
+        <div id="body-announcements"></div>
+      </div>
+    </section>
+  </main>
 </div>
 
-<div class="grid2">
-  <div class="section">
-    <h2>24 小时活跃分布 <span class="hint">北京时区 · 粉柱=当前小时</span></h2>
-    <div class="chart chart24" id="chart24"></div>
-  </div>
-  <div class="section">
-    <h2>访问端分布 <span class="hint">手机 / 电脑 / 爬虫</span></h2>
-    <div id="devices"></div>
-  </div>
-</div>
-
-<div class="grid2">
-  <div class="section">
-    <h2>热门页面 <span class="hint">按访问次数</span></h2>
-    <table id="topPages"><thead><tr><th>页面</th><th>访问</th></tr></thead><tbody></tbody></table>
-  </div>
-  <div class="section">
-    <h2>最近访客 <span class="hint">最新 25 条</span></h2>
-    <table id="recent"><thead><tr><th>时间</th><th>IP</th><th>页面</th><th>来源/浏览器</th></tr></thead><tbody></tbody></table>
-  </div>
-</div>
-
-<div class="section">
-  <h2>用户资产 <span class="hint">来自 .cache 业务数据</span></h2>
-  <div class="cards" id="assets" style="margin-bottom:14px"></div>
-  <div class="grid2">
-    <div>
-      <h3 style="font-size:13px;color:#94a3b8;font-weight:500">最近注册用户</h3>
-      <table id="recentUsers"><thead><tr><th>用户名</th><th>邮箱/手机</th></tr></thead><tbody></tbody></table>
-    </div>
-    <div>
-      <h3 style="font-size:13px;color:#94a3b8;font-weight:500">最近方案</h3>
-      <table id="recentPlans"><thead><tr><th>用户ID</th><th>更新时间</th></tr></thead><tbody></tbody></table>
-    </div>
+<div id="toast" aria-live="polite"></div>
+<div class="modal" id="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head"><span id="modalTitle">操作</span></div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
   </div>
 </div>
 
 <script>
-const fmt = (n) => (n ?? 0).toLocaleString('zh-CN');
+'use strict';
+
+/* =====================================================================
+ * 0. 通用工具：所有来自 API 的字符串在插入 innerHTML 前一律经 esc()
+ * ===================================================================== */
+
+/** HTML 转义（文本节点与属性值通用，包含引号）。 */
+function esc(s) {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** 转义后的展示文本，空值统一显示破折号。 */
+function txt(v) {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'object') return esc(JSON.stringify(v));
+  return esc(String(v));
+}
+
+/** 仅允许 http(s) 与站内相对 URL，返回已转义的属性值。 */
+function safeUrl(u) {
+  const s = String(u === null || u === undefined ? '' : u).trim();
+  if (!s) return '#';
+  if (/^(https?:\/\/|\/)/i.test(s)) return esc(s);
+  return '#';
+}
+
+/** 时间文本（返回已转义的 HTML 安全字符串）。 */
+function timeText(v) {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'number') {
+    const d = new Date(v);
+    if (!isNaN(d.getTime())) return esc(d.toISOString().replace('T', ' ').slice(0, 19));
+  }
+  const s = String(v);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return esc(s.replace('T', ' ').slice(0, 19));
+  return esc(s.slice(0, 40));
+}
+
+const fmt = (n) => (Number(n) || 0).toLocaleString('zh-CN');
+
 const shortUa = (ua) => {
   if (!ua) return '';
   if (/iPhone|Android|Mobile/i.test(ua)) return '📱 ' + (ua.match(/(iPhone|Android)[^;)]*/) || 'Mobile');
   if (/Macintosh|Windows|Linux/i.test(ua)) return '💻 ' + (ua.match(/(Macintosh|Windows NT|Linux)[^;)]*/) || 'Desktop');
-  return ua.slice(0, 40);
+  return String(ua).slice(0, 40);
 };
 const hostOf = (ref) => { try { return new URL(ref).host; } catch { return ref || '—'; } };
+
+/** 构造查询串，自动丢弃空值。 */
+function qs(obj) {
+  const p = new URLSearchParams();
+  Object.keys(obj || {}).forEach((k) => {
+    const v = obj[k];
+    if (v !== '' && v !== null && v !== undefined) p.set(k, String(v));
+  });
+  return p.toString();
+}
+
+/** 从对象里按主字段名 + 若干别名读取值（兼容后端字段命名差异）。 */
+function pick(o, names, fallback) {
+  if (!o || typeof o !== 'object') return fallback === undefined ? '' : fallback;
+  for (const n of names) {
+    if (o[n] !== undefined && o[n] !== null && o[n] !== '') return o[n];
+  }
+  return fallback === undefined ? '' : fallback;
+}
+
+/** 凭据类字段黑名单：任何对象进入 DOM 前先过滤。 */
+const SECRET_KEY = /^(salt|pw|pwd|password|passwordHash|passHash|hash|secret|token|accessToken|refreshToken|session|cookie|apiKey|privateKey)$/i;
+function stripSecrets(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return o;
+  const out = {};
+  Object.keys(o).forEach((k) => { if (!SECRET_KEY.test(k)) out[k] = o[k]; });
+  return out;
+}
+
+/** 手机号二次脱敏（后端已脱敏时原样返回）。 */
+function maskPhone(v) {
+  const s = String(v === null || v === undefined ? '' : v);
+  if (!s) return '—';
+  if (/^\d{11}$/.test(s)) return s.slice(0, 3) + '****' + s.slice(7);
+  return s;
+}
+
+function pill(label, cls) {
+  return '<span class="pill ' + esc(cls || 'gray') + '">' + txt(label) + '</span>';
+}
+
+/** 把任意对象渲染成只读键值列表（自动过滤凭据字段并转义全部内容）。 */
+function renderKv(o) {
+  if (o === null || o === undefined || o === '') return '<div class="muted">无</div>';
+  if (typeof o !== 'object') return '<div class="detailbox">' + txt(o) + '</div>';
+  const safe = stripSecrets(o);
+  const keys = Object.keys(safe);
+  if (!keys.length) return '<div class="muted">无</div>';
+  return '<dl class="kv">' + keys.map((k) => {
+    const v = safe[k];
+    const shown = (v !== null && typeof v === 'object') ? JSON.stringify(v) : (v === null || v === undefined || v === '' ? '—' : String(v));
+    return '<dt>' + esc(k) + '</dt><dd>' + txt(shown) + '</dd>';
+  }).join('') + '</dl>';
+}
+
+function timelineHtml(arr) {
+  if (!Array.isArray(arr) || !arr.length) return '<div class="muted">暂无时间线记录</div>';
+  return '<ul class="timeline">' + arr.map((x) => {
+    const e = (x && typeof x === 'object') ? x : { note: String(x) };
+    return '<li><div class="tl-t">' + timeText(e.at) + ' · ' + txt(e.actor) + ' · ' + txt(e.action) + '</div>' +
+      '<div class="tl-n">' + txt(e.note) + '</div></li>';
+  }).join('') + '</ul>';
+}
+
+/* =====================================================================
+ * 1. API / 提示 / 容器
+ * ===================================================================== */
+
+/**
+ * 统一 API 调用：same-origin 凭据、401 跳转、错误透传后端 error 文案。
+ * @param {string} path 相对 /api/admin/ 的路径
+ * @param {{method?:string, body?:object}} options
+ * @returns {Promise<object>}
+ */
+async function api(path, options) {
+  const opt = options || {};
+  const init = { method: opt.method || 'GET', credentials: 'same-origin', headers: {} };
+  if (opt.body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opt.body);
+  }
+  let res;
+  try {
+    res = await fetch('/api/admin/' + path, init);
+  } catch (e) {
+    throw new Error('网络异常，服务可能暂不可用（' + (e && e.message ? e.message : '请求失败') + '）');
+  }
+  if (res.status === 401) {
+    location.href = '/admin';
+    throw new Error('登录已失效，正在跳转到登录页…');
+  }
+  let data = {};
+  try {
+    const raw = await res.text();
+    data = raw ? JSON.parse(raw) : {};
+  } catch { data = {}; }
+  if (!res.ok) {
+    const msg = (data && data.error) ? String(data.error) : ('请求失败（HTTP ' + res.status + '）');
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function toast(message, kind) {
+  const box = document.getElementById('toast');
+  const el = document.createElement('div');
+  el.className = 'toast ' + (kind === 'err' ? 'err' : (kind === 'ok' ? 'ok' : ''));
+  el.textContent = String(message === null || message === undefined ? '' : message);
+  box.appendChild(el);
+  setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 4200);
+}
+
+function setStatus(key, html, isError) {
+  const el = document.getElementById('status-' + key);
+  if (!el) return;
+  el.className = 'status' + (isError ? ' err' : '');
+  el.innerHTML = html;
+}
+
+function setBody(key, html) {
+  const el = document.getElementById('body-' + key);
+  if (!el) return;
+  el.innerHTML = html;
+  el.dataset.loadedOnce = '1';
+}
+
+function setPager(key, html) {
+  const el = document.getElementById('pager-' + key);
+  if (el) el.innerHTML = html;
+}
+
+function showLoadError(key, e) {
+  const msg = e && e.message ? e.message : '未知错误';
+  setStatus(key, '加载失败：' + esc(msg) + ' <button class="btn sm ghost" data-act="retry" data-key="' + esc(key) + '">重试</button>', true);
+  const body = document.getElementById('body-' + key);
+  if (body && !body.dataset.loadedOnce) body.innerHTML = '<div class="empty">该版块数据暂不可用。后端接口可能尚未就绪，请稍后点击「重试」。</div>';
+}
+
+function renderPager(key, d, note) {
+  const s = st[key] || {};
+  const total = Number(d && d.total) || 0;
+  const size = Number(d && d.pageSize) || s.pageSize || 10;
+  const page = Number(d && d.page) || s.page || 1;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const btn = (p, label, disabled) => '<button class="btn sm" data-act="page" data-key="' + esc(key) + '" data-page="' + Number(p) + '"' + (disabled ? ' disabled' : '') + '>' + esc(label) + '</button>';
+  let html = '<span>共 ' + fmt(total) + ' 条 · 第 ' + fmt(page) + ' / ' + fmt(pages) + ' 页' + (note ? ' · ' + esc(note) : '') + '</span>';
+  html += btn(Math.max(1, page - 1), '上一页', page <= 1);
+  html += btn(Math.min(pages, page + 1), '下一页', page >= pages);
+  setPager(key, html);
+}
+
+function tableHtml(headers, rows, emptyText) {
+  const head = '<thead><tr>' + headers.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead>';
+  const body = rows.length ? rows.join('') :
+    '<tr><td colspan="' + headers.length + '" class="muted">' + esc(emptyText || '暂无数据') + '</td></tr>';
+  return '<div class="tblwrap"><table>' + head + '<tbody>' + body + '</tbody></table></div>';
+}
+
+/* =====================================================================
+ * 2. 弹窗 / 表单（所有动态文案均转义；不使用 inline onclick / eval）
+ * ===================================================================== */
+
+const BASIS_OPTIONS = ['第四章严禁内容', '违法信息', '侵权通知', '涉未成年人', '其他'];
+const RESOLVE_ACTIONS = [
+  { value: 'delete_content', label: '删除内容' },
+  { value: 'warn', label: '提示整改' },
+  { value: 'restrict', label: '限制功能 7–30 日' },
+  { value: 'ban', label: '封禁账号' },
+  { value: 'reject', label: '驳回举报' },
+  { value: 'restore', label: '恢复内容' },
+];
+const REPORT_TYPES = { content: '内容举报', copyright: '版权投诉', minor: '涉未成年人', other: '其他' };
+const REPORT_STATUS = { pending: '待处理', processing: '处理中', resolved: '已处置', rejected: '已驳回', appealed: '申诉中', restored: '已恢复' };
+const USER_STATUS = { active: '正常', restricted: '受限', banned: '封禁' };
+const TOPIC_CATS = { chat: '改装交流', help: '求助', show: '展示' };
+
+let modalState = { onOk: null };
+
+function openModal(cfg) {
+  const m = document.getElementById('modal');
+  document.getElementById('modalTitle').textContent = cfg.title || '操作';
+  document.getElementById('modalBody').innerHTML = cfg.bodyHtml || '';
+  document.getElementById('modalFoot').innerHTML =
+    '<button class="btn" data-act="modal-cancel">' + esc(cfg.cancelText || '取消') + '</button>' +
+    (cfg.onOk ? '<button class="btn ' + (cfg.danger ? 'danger' : 'primary') + '" data-act="modal-ok" id="modalOk">' + esc(cfg.okText || '确定') + '</button>' : '');
+  modalState.onOk = cfg.onOk || null;
+  m.hidden = false;
+  const first = document.querySelector('#modalBody input:not([type=checkbox]), #modalBody textarea, #modalBody select');
+  if (first) { try { first.focus(); } catch {} }
+}
+
+function closeModal() {
+  document.getElementById('modal').hidden = true;
+  modalState.onOk = null;
+}
+
+function setModalError(msg) {
+  const el = document.getElementById('modalError');
+  if (el) { el.textContent = String(msg || '操作失败'); el.hidden = false; }
+  else toast(msg, 'err');
+}
+
+function fieldHtml(f) {
+  const id = 'f_' + f.name;
+  const req = f.required ? ' <span class="req">*</span>' : '';
+  const help = f.help ? '<div class="help">' + esc(f.help) + '</div>' : '';
+  if (f.type === 'static') return '<div class="field"><label>' + esc(f.label) + '</label>' + (f.html || '') + help + '</div>';
+  if (f.type === 'checkbox') {
+    return '<div class="field check"><input type="checkbox" id="' + esc(id) + '" name="' + esc(f.name) + '"' + (f.value ? ' checked' : '') + '>' +
+      '<label for="' + esc(id) + '">' + esc(f.label) + req + '</label></div>' + help;
+  }
+  let ctrl = '';
+  if (f.type === 'select') {
+    const opts = (f.options || []).map((o) => {
+      const value = (typeof o === 'object') ? o.value : o;
+      const label = (typeof o === 'object') ? o.label : o;
+      return '<option value="' + esc(value) + '"' + (String(value) === String(f.value === undefined ? '' : f.value) ? ' selected' : '') + '>' + esc(label) + '</option>';
+    }).join('');
+    ctrl = '<select id="' + esc(id) + '" name="' + esc(f.name) + '">' + opts + '</select>';
+  } else if (f.type === 'textarea') {
+    ctrl = '<textarea id="' + esc(id) + '" name="' + esc(f.name) + '" rows="' + Number(f.rows || 3) + '" placeholder="' + esc(f.placeholder || '') + '">' + esc(f.value === undefined ? '' : f.value) + '</textarea>';
+  } else {
+    ctrl = '<input id="' + esc(id) + '" name="' + esc(f.name) + '" type="' + esc(f.type || 'text') + '" value="' + esc(f.value === undefined ? '' : f.value) + '" placeholder="' + esc(f.placeholder || '') + '"' + (f.min ? ' min="' + esc(f.min) + '"' : '') + (f.max ? ' max="' + esc(f.max) + '"' : '') + '>';
+  }
+  return '<div class="field"><label for="' + esc(id) + '">' + esc(f.label) + req + '</label>' + ctrl + help + '</div>';
+}
+
+function readValues() {
+  const out = {};
+  document.querySelectorAll('#modalBody [name]').forEach((el) => {
+    if (el.type === 'checkbox') out[el.name] = !!el.checked;
+    else out[el.name] = String(el.value === null || el.value === undefined ? '' : el.value).trim();
+  });
+  return out;
+}
+
+function validateFields(fields, values) {
+  for (const f of fields) {
+    if (f.type === 'static') continue;
+    const v = values[f.name];
+    if (f.required) {
+      if (f.type === 'checkbox' && v !== true) return '请勾选「' + f.label + '」';
+      if (f.type !== 'checkbox' && (v === '' || v === null || v === undefined)) return '请填写「' + f.label + '」';
+    }
+    if (typeof f.validate === 'function') {
+      const msg = f.validate(v, values);
+      if (msg) return msg;
+    }
+  }
+  return '';
+}
+
+/**
+ * 打开表单弹窗；校验通过后 await onSubmit，成功自动关闭。
+ * onSubmit 内部应调用 API，并在成功后自行刷新数据 / toast。
+ */
+function openForm(cfg) {
+  const fields = cfg.fields || [];
+  const bodyHtml = '<div id="modalError" class="notice danger" hidden></div>' +
+    (cfg.note ? '<div class="notice' + (cfg.danger ? ' danger' : '') + '">' + esc(cfg.note) + '</div>' : '') +
+    fields.map(fieldHtml).join('');
+  openModal({
+    title: cfg.title || '表单',
+    bodyHtml,
+    okText: cfg.submitText || '提交',
+    danger: !!cfg.danger,
+    onOk: async () => {
+      const values = readValues();
+      const err = validateFields(fields, values);
+      if (err) { setModalError(err); return; }
+      await cfg.onSubmit(values);
+      closeModal();
+    },
+  });
+}
+
+/** 危险操作的第一步：独立二次确认弹窗。 */
+function confirmStep(title, message, next) {
+  openModal({
+    title: title,
+    bodyHtml: '<div class="notice danger">' + esc(message) + '</div>',
+    okText: '我已了解，继续',
+    danger: true,
+    onOk: () => { closeModal(); next(); },
+  });
+}
+
+function showDetail(title, bodyHtml) {
+  openModal({ title: title, bodyHtml: bodyHtml, cancelText: '关闭' });
+}
+
+/* =====================================================================
+ * 3. 版块状态与导航
+ * ===================================================================== */
+
+const st = {
+  section: 'dashboard',
+  statsRendered: false,
+  appealsCount: 0,
+  overview: {},
+  _busy: {},
+  topics: { q: '', category: '', page: 1, pageSize: 10 },
+  replies: { topicId: '', page: 1, pageSize: 10 },
+  review: { page: 1 },
+  reports: { status: '', type: '', page: 1, pageSize: 10 },
+  appeals: { page: 1, pageSize: 10 },
+  users: { q: '', page: 1, pageSize: 10, pendingAction: '', items: [] },
+  audit: { action: '', page: 1, pageSize: 10, items: [] },
+  words: {},
+  compliance: {},
+  announcements: {},
+  sanctions: {},
+};
+
+const BADGES = {
+  dashboard: { key: 'todayNewTopics', prefix: '今日+' },
+  topics: { key: 'totalTopics' },
+  replies: { key: 'totalReplies' },
+  review: { key: 'todayNewTopics', prefix: '今日+' },
+  reports: { key: 'pendingReports', cls: 'info' },
+  sanctions: { key: 'overdueReports', cls: 'hot' },
+  users: { key: 'bannedUsers', cls: 'warn' },
+};
+
+function renderBadges(o) {
+  const data = o || {};
+  document.querySelectorAll('[data-badge]').forEach((el) => {
+    const name = el.dataset.badge;
+    let n = 0, cls = '', prefix = '';
+    if (name === 'appeals') { n = Number(st.appealsCount) || 0; cls = n > 0 ? 'hot' : ''; }
+    else {
+      const cfg = BADGES[name];
+      if (!cfg) { el.hidden = true; return; }
+      n = Number(data[cfg.key]) || 0;
+      cls = cfg.cls || '';
+      prefix = cfg.prefix || '';
+    }
+    if (n > 0) { el.hidden = false; el.className = 'badge ' + cls; el.textContent = prefix + fmt(n); }
+    else el.hidden = true;
+  });
+}
+
+function renderSideSummary(o) {
+  const el = document.getElementById('sideSummary');
+  if (!el) return;
+  const pending = Number((o || {}).pendingReports) || 0;
+  const overdue = Number((o || {}).overdueReports) || 0;
+  el.innerHTML = '<div class="st">合规待办</div><div class="sn"><span>待处理 ' + fmt(pending) + '</span>' +
+    '<span class="' + (overdue > 0 ? 'hot' : '') + '">超时 ' + fmt(overdue) + '</span></div>';
+}
+
+function renderComplianceOverview(o) {
+  const el = document.getElementById('complianceOverview');
+  if (!el) return;
+  const d = o || {};
+  const pending = Number(d.pendingReports) || 0;
+  const overdue = Number(d.overdueReports) || 0;
+  const hidden = Number(d.hiddenTopics) || 0;
+  const banned = Number(d.bannedUsers) || 0;
+  el.innerHTML =
+    '<div class="card"><div class="k">待处理举报</div><div class="v">' + fmt(pending) + '</div><div class="note">需按 SLA 完成初核</div></div>' +
+    '<div class="card' + (overdue > 0 ? ' alert' : '') + '"><div class="k">超时工单 ' + (overdue > 0 ? '<span class="badge hot">' + fmt(overdue) + '</span>' : '') + '</div><div class="v">' + fmt(overdue) + '</div><div class="note">已超过 SLA 且未办结，请优先处理</div></div>' +
+    '<div class="card"><div class="k">已隐藏内容</div><div class="v">' + fmt(hidden) + '</div><div class="note">软删除，保留快照可恢复</div></div>' +
+    '<div class="card"><div class="k">封禁账号</div><div class="v">' + fmt(banned) + '</div><div class="note">请人工核对付费权益</div></div>';
+}
+
+async function refreshOverview() {
+  const o = await api('overview');
+  st.overview = o || {};
+  renderBadges(st.overview);
+  renderSideSummary(st.overview);
+  renderComplianceOverview(st.overview);
+  return st.overview;
+}
+
+const SECTION_LOADERS = {
+  dashboard: loadDashboard,
+  topics: loadTopics,
+  replies: loadReplies,
+  review: loadReview,
+  reports: loadReports,
+  sanctions: loadSanctions,
+  appeals: loadAppeals,
+  users: loadUsers,
+  audit: loadAudit,
+  words: loadWords,
+  compliance: loadCompliance,
+  announcements: loadAnnouncements,
+};
+
+async function loadSection(key) {
+  const fn = SECTION_LOADERS[key];
+  if (!fn || st._busy[key]) return;
+  st._busy[key] = true;
+  setStatus(key, '加载中…');
+  try {
+    await fn();
+  } catch (e) {
+    showLoadError(key, e);
+  } finally {
+    st._busy[key] = false;
+  }
+}
+
+function activate(key) {
+  if (!SECTION_LOADERS[key]) return;
+  st.section = key;
+  document.querySelectorAll('.view').forEach((s) => { s.hidden = s.id !== 'sec-' + key; });
+  document.querySelectorAll('.nav').forEach((b) => { b.classList.toggle('active', b.dataset.section === key); });
+  const active = document.querySelector('.nav.active');
+  if (active && active.scrollIntoView) { try { active.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch {} }
+  if (('#' + key) !== location.hash) {
+    try { history.replaceState(null, '', location.pathname + location.search + '#' + key); } catch {}
+  }
+  loadSection(key);
+}
+
+/* =====================================================================
+ * 4. 各版块数据加载
+ * ===================================================================== */
+
+async function loadDashboard() {
+  // 原有运营数据由 load() + SSE + 5s 轮询负责，这里只刷新合规概览。
+  try { await refreshOverview(); }
+  catch (e) { setStatus('dashboard', '合规概览加载失败：' + esc(e.message || '未知错误') + '（运营数据不受影响）', true); }
+  await load();
+}
+
+function isHidden(t) {
+  if (!t || typeof t !== 'object') return false;
+  const s = String(t.status || '').toLowerCase();
+  return s === 'hidden' || s === 'deleted' || !!t.hiddenAt || !!t.hiddenBy;
+}
+
+function topicStatusCell(t) {
+  return isHidden(t) ? pill('已隐藏/下架', 'red') : pill('正常', 'green');
+}
+
+function actionButtons(kind, id, label, hidden) {
+  const base = 'data-id="' + esc(id) + '" data-label="' + esc(label) + '"';
+  let html = '<button class="btn sm ghost" data-act="' + kind + '-view" ' + base + '>查看详情</button>';
+  if (hidden) html += '<button class="btn sm" data-act="' + kind + '-restore" ' + base + '>恢复</button>';
+  else html += '<button class="btn sm danger" data-act="' + kind + '-hide" ' + base + '>删除（下架）</button>';
+  return '<div class="row-actions">' + html + '</div>';
+}
+
+async function loadTopics() {
+  const s = st.topics;
+  const d = await api('forum/topics?' + qs({ category: s.category, q: s.q, page: s.page, includeHidden: '1' }));
+  const list = Array.isArray(d.topics) ? d.topics : (Array.isArray(d.items) ? d.items : []);
+  const rows = list.map((t) => {
+    const id = pick(t, ['id', 'topicId'], '');
+    const label = pick(t, ['title'], '(无标题)');
+    const cat = pick(t, ['category'], '');
+    return '<tr><td class="wrap">' + txt(label) + '</td><td>' + txt(pick(t, ['username', 'author', 'uid'], '')) + '</td>' +
+      '<td>' + txt(TOPIC_CATS[cat] || cat || '—') + '</td><td>' + fmt(pick(t, ['replyCount', 'reply_count'], 0)) + '</td>' +
+      '<td>' + timeText(pick(t, ['createdAt', 'created_at'], '')) + '</td><td>' + topicStatusCell(t) + '</td>' +
+      '<td>' + actionButtons('topic', id, label, isHidden(t)) + '</td></tr>';
+  });
+  setBody('topics', tableHtml(['标题', '作者', '分类', '回复数', '发布时间', '状态', '操作'], rows, '没有符合条件的帖子'));
+  renderPager('topics', d, '含已隐藏内容');
+  setStatus('topics', '已加载 ' + fmt(list.length) + ' 条帖子 · 下架为软删除，保留原文快照可恢复');
+}
+
+async function loadReplies() {
+  const s = st.replies;
+  let replies = [];
+  let d = { total: 0, page: s.page, pageSize: s.pageSize };
+  if (s.topicId) {
+    const detail = await api('forum/topics/' + encodeURIComponent(s.topicId));
+    const list = Array.isArray(detail.replies) ? detail.replies : [];
+    const tid = pick(detail.topic || {}, ['id'], s.topicId);
+    const tTitle = pick(detail.topic || {}, ['title'], '');
+    replies = list.map((r) => Object.assign({}, r, { topicId: tid, topicTitle: tTitle }));
+    d = { total: replies.length, page: 1, pageSize: Math.max(1, replies.length) };
+  } else {
+    const topicsResp = await api('forum/topics?' + qs({ page: s.page, includeHidden: '1' }));
+    const topics = Array.isArray(topicsResp.topics) ? topicsResp.topics : (Array.isArray(topicsResp.items) ? topicsResp.items : []);
+    const details = await Promise.all(topics.slice(0, 10).map((t) =>
+      api('forum/topics/' + encodeURIComponent(pick(t, ['id'], ''))).catch(() => ({ replies: [] }))));
+    topics.slice(0, 10).forEach((t, i) => {
+      const list = Array.isArray(details[i].replies) ? details[i].replies : [];
+      list.forEach((r) => replies.push(Object.assign({}, r, {
+        topicId: pick(t, ['id'], ''), topicTitle: pick(t, ['title'], ''),
+      })));
+    });
+    d = { total: Number(topicsResp.total) || topics.length, page: Number(topicsResp.page) || s.page, pageSize: Number(topicsResp.pageSize) || 20 };
+  }
+  const rows = replies.map((r) => {
+    const id = pick(r, ['id', 'replyId'], '');
+    const label = pick(r, ['body', 'content', 'text'], '(无正文)');
+    return '<tr><td>' + txt(id) + '</td><td>' + txt(pick(r, ['topicId'], '')) + '</td>' +
+      '<td class="wrap">' + txt(label) + '</td><td>' + txt(pick(r, ['username', 'author', 'uid'], '')) + '</td>' +
+      '<td>' + timeText(pick(r, ['createdAt', 'created_at'], '')) + '</td><td>' + topicStatusCell(r) + '</td>' +
+      '<td>' + actionButtons('reply', id, String(label).slice(0, 40), isHidden(r)) + '</td></tr>';
+  });
+  setBody('replies', tableHtml(['回复ID', '帖子ID', '正文', '作者', '发布时间', '状态', '操作'], rows, '该页帖子下暂无回复'));
+  renderPager('replies', d, s.topicId ? '单帖过滤' : '按帖子分页聚合回复');
+  setStatus('replies', '已聚合 ' + fmt(replies.length) + ' 条回复' + (s.topicId ? '（topicId=' + esc(s.topicId) + '）' : ''));
+}
+
+function normalizeBuiltin(builtin) {
+  const groups = [];
+  if (Array.isArray(builtin)) {
+    const plain = builtin.filter((x) => typeof x === 'string');
+    if (plain.length) groups.push({ name: '内置敏感词', words: plain });
+    builtin.filter((x) => x && typeof x === 'object').forEach((g) => {
+      const w = pick(g, ['words', 'list', 'items'], []);
+      groups.push({ name: String(pick(g, ['category', 'name', 'label'], '未分类')), words: (Array.isArray(w) ? w : []).map(String) });
+    });
+  } else if (builtin && typeof builtin === 'object') {
+    Object.keys(builtin).forEach((k) => {
+      const w = builtin[k];
+      groups.push({ name: k, words: (Array.isArray(w) ? w : []).map(String) });
+    });
+  }
+  return groups;
+}
+
+async function loadReview() {
+  const [topicsResp, wordsResp] = await Promise.all([
+    api('forum/topics?' + qs({ page: 1, includeHidden: '1' })),
+    api('moderation/words').catch(() => ({ builtin: [], custom: [] })),
+  ]);
+  const topics = Array.isArray(topicsResp.topics) ? topicsResp.topics : (Array.isArray(topicsResp.items) ? topicsResp.items : []);
+  const details = await Promise.all(topics.slice(0, 10).map((t) =>
+    api('forum/topics/' + encodeURIComponent(pick(t, ['id'], ''))).catch(() => ({ replies: [] }))));
+  const items = [];
+  topics.forEach((t) => items.push({
+    type: '帖子', id: pick(t, ['id'], ''), title: pick(t, ['title'], ''),
+    text: pick(t, ['title'], '') + ' ' + pick(t, ['body', 'content'], ''),
+    author: pick(t, ['username', 'author', 'uid'], ''), at: pick(t, ['createdAt', 'created_at'], ''),
+    status: isHidden(t) ? '已隐藏' : '正常',
+  }));
+  topics.slice(0, 10).forEach((t, i) => {
+    const list = Array.isArray(details[i].replies) ? details[i].replies : [];
+    list.forEach((r) => items.push({
+      type: '回复', id: pick(r, ['id'], ''), title: pick(t, ['title'], ''),
+      text: pick(r, ['body', 'content', 'text'], ''), author: pick(r, ['username', 'author', 'uid'], ''),
+      at: pick(r, ['createdAt', 'created_at'], ''), status: isHidden(r) ? '已隐藏' : '正常',
+    }));
+  });
+  const words = [];
+  normalizeBuiltin(wordsResp.builtin).forEach((g) => g.words.forEach((w) => { if (w) words.push(w); }));
+  (Array.isArray(wordsResp.custom) ? wordsResp.custom : []).forEach((w) => { if (w) words.push(String(w)); });
+  const since = Date.now() - 24 * 3600 * 1000;
+  const isRecent = (x) => { const t = new Date(x.at).getTime(); return !isNaN(t) && t >= since; };
+  const recent = items.filter(isRecent);
+  const hits = items.map((x) => {
+    const matched = words.filter((w) => String(x.text || '').indexOf(w) >= 0).slice(0, 8);
+    return matched.length ? Object.assign({}, x, { matched }) : null;
+  }).filter(Boolean);
+
+  const recentRows = recent.map((x) => '<tr><td>' + txt(x.type) + '</td><td>' + txt(x.id) + '</td>' +
+    '<td class="wrap">' + txt(x.title || x.text) + '</td><td>' + txt(x.author) + '</td>' +
+    '<td>' + timeText(x.at) + '</td><td>' + (x.status === '已隐藏' ? pill('已隐藏', 'red') : pill('正常', 'green')) + '</td></tr>');
+  const hitRows = hits.map((x) => '<tr><td>' + txt(x.type) + '</td><td>' + txt(x.id) + '</td>' +
+    '<td class="wrap">' + txt(String(x.text).slice(0, 120)) + '</td>' +
+    '<td>' + x.matched.map((w) => pill(w, 'amber')).join(' ') + '</td>' +
+    '<td>' + timeText(x.at) + '</td></tr>');
+
+  let html = '<h3>近 24 小时新增内容（' + fmt(recent.length) + ' 条）</h3>' +
+    tableHtml(['类型', 'ID', '标题/摘要', '作者', '发布时间', '状态'], recentRows, '近 24 小时无新增内容') +
+    '<h3>命中敏感词记录（' + fmt(hits.length) + ' 条）</h3>' +
+    tableHtml(['类型', 'ID', '内容摘要', '命中词', '发布时间'], hitRows, '当前巡查范围内未发现命中记录') +
+    '<div class="notice" style="margin-top:14px;margin-bottom:0">命中记录由前端按当前敏感词库对已加载的帖子/回复做本地文本比对得出，仅用于人工巡查辅助；真正的拦截发生在发布环节，处置请走「举报与投诉工单」或「帖子/回复管理」。</div>';
+  setBody('review', html);
+  setStatus('review', '巡查范围：最新 ' + fmt(topics.length) + ' 篇帖子及其回复 · 词库 ' + fmt(words.length) + ' 条');
+}
+
+function isOverdue(r) {
+  if (!r || !r.slaDueAt) return false;
+  const s = String(r.status || '').toLowerCase();
+  if (s === 'resolved' || s === 'rejected' || s === 'restored') return false;
+  const t = new Date(r.slaDueAt).getTime();
+  return !isNaN(t) && t < Date.now();
+}
+
+async function loadReports() {
+  const s = st.reports;
+  const d = await api('reports?' + qs({ status: s.status, type: s.type, page: s.page }));
+  const list = Array.isArray(d.items) ? d.items : (Array.isArray(d.reports) ? d.reports : []);
+  const rows = list.map((r) => {
+    const id = pick(r, ['id'], '');
+    const overdue = isOverdue(r);
+    const priority = String(r.priority || 'normal');
+    const snap = r.targetSnapshot && typeof r.targetSnapshot === 'object' ? r.targetSnapshot : {};
+    const objLabel = pick(snap, ['title', 'body', 'text', 'content'], '');
+    const target = txt(r.targetType || '—') + ' #' + txt(r.targetId || '') +
+      (objLabel ? '<div class="muted" style="font-size:11px;max-width:220px;overflow:hidden;text-overflow:ellipsis">' + txt(String(objLabel).slice(0, 40)) + '</div>' : '');
+    const base = 'data-id="' + esc(id) + '" data-label="' + esc(id) + '"';
+    const acts = '<div class="row-actions">' +
+      '<button class="btn sm ghost" data-act="report-view" ' + base + '>查看</button>' +
+      '<button class="btn sm" data-act="report-ack" ' + base + '>受理</button>' +
+      '<button class="btn sm primary" data-act="report-resolve" ' + base + '>处置</button></div>';
+    return '<tr class="' + (overdue ? 'overdue' : '') + '">' +
+      '<td>' + txt(id) + '</td>' +
+      '<td>' + txt(REPORT_TYPES[r.type] || r.type || '其他') + '</td>' +
+      '<td class="wrap">' + target + '</td>' +
+      '<td>' + timeText(r.createdAt) + '</td>' +
+      '<td>' + (priority === 'urgent' ? pill('紧急 · 24 小时', 'red') : pill('普通 · 3 个工作日', 'gray')) + '</td>' +
+      '<td>' + timeText(r.slaDueAt) + (overdue ? ' ' + pill('已超时', 'red') : '') + '</td>' +
+      '<td>' + txt(REPORT_STATUS[r.status] || r.status || '—') + (overdue ? '<div style="font-size:11px;color:#fca5a5">已超时</div>' : '') + '</td>' +
+      '<td>' + acts + '</td></tr>';
+  });
+  setBody('reports', tableHtml(['工单号', '类型', '对象', '提交时间', '优先级', 'SLA 到期', '状态', '操作'], rows, '暂无工单'));
+  renderPager('reports', d);
+  setStatus('reports', '已加载 ' + fmt(list.length) + ' 条工单 · 红色行表示已超过 SLA 且未办结');
+}
+
+function appealHtml(a) {
+  if (!a) return '<div class="muted">未提供申诉内容</div>';
+  const o = (typeof a === 'object') ? stripSecrets(a) : { 内容: a };
+  const content = pick(o, ['content', 'reason', 'detail', 'text', 'statement'], '');
+  const proof = pick(o, ['evidence', 'proof', 'materials', 'attachments'], '');
+  let html = '<div class="detailbox">' + txt(content || '(无申诉说明)') + '</div>';
+  html += '<h3>证明材料</h3>';
+  if (Array.isArray(proof)) {
+    html += proof.length ? '<ul class="timeline">' + proof.map((p) => '<li><div class="tl-n">' +
+      (typeof p === 'object' ? txt(JSON.stringify(stripSecrets(p))) : txt(p)) + '</div></li>').join('') + '</ul>' : '<div class="muted">未提交证明材料</div>';
+  } else if (proof && typeof proof === 'object') {
+    html += renderKv(proof);
+  } else {
+    html += '<div class="detailbox">' + txt(proof || '未提交证明材料') + '</div>';
+  }
+  html += '<h3>申诉原始字段</h3>' + renderKv(o);
+  return html;
+}
+
+async function loadAppeals() {
+  const s = st.appeals;
+  const d = await api('reports?' + qs({ status: 'appealed', page: s.page }));
+  const list = Array.isArray(d.items) ? d.items : (Array.isArray(d.reports) ? d.reports : []);
+  st.appealsCount = Number(d.total) || list.length;
+  renderBadges(st.overview);
+  const details = await Promise.all(list.slice(0, 10).map((r) =>
+    api('reports/' + encodeURIComponent(pick(r, ['id'], ''))).catch(() => ({ report: r }))));
+  const rows = list.map((r, i) => {
+    const id = pick(r, ['id'], '');
+    const detail = details[i] ? (details[i].report || details[i]) : r;
+    const a = detail.appeal || r.appeal || null;
+    const content = a ? pick(a, ['content', 'reason', 'detail', 'text', 'statement'], '') : '';
+    const proof = a ? pick(a, ['evidence', 'proof', 'materials', 'attachments'], '') : '';
+    const base = 'data-id="' + esc(id) + '" data-label="' + esc(id) + '"';
+    return '<tr><td>' + txt(id) + '</td><td>' + txt(r.targetType || '—') + ' #' + txt(r.targetId || '') + '</td>' +
+      '<td class="wrap">' + txt(String(content || '(无申诉说明)').slice(0, 120)) + '</td>' +
+      '<td class="wrap">' + txt(Array.isArray(proof) ? (proof.length ? proof.length + ' 份材料' : '无') : (proof ? String(proof).slice(0, 60) : '无')) + '</td>' +
+      '<td>' + timeText(pick(a || {}, ['submittedAt', 'at', 'createdAt'], r.createdAt)) + '</td>' +
+      '<td><div class="row-actions">' +
+      '<button class="btn sm ghost" data-act="appeal-view" ' + base + '>查看</button>' +
+      '<button class="btn sm primary" data-act="appeal-approve" ' + base + '>通过（恢复）</button>' +
+      '<button class="btn sm danger" data-act="appeal-uphold" ' + base + '>维持原处置</button></div></td></tr>';
+  });
+  setBody('appeals', tableHtml(['工单号', '对象', '申诉内容', '证明材料', '提交时间', '操作'], rows, '当前没有待复核的申诉'));
+  renderPager('appeals', d);
+  setStatus('appeals', '待复核申诉 ' + fmt(st.appealsCount) + ' 件 · 15 日内提交 / 7 个工作日内复核');
+}
+
+async function loadSanctions() {
+  let o = st.overview || {};
+  try { o = await api('overview'); st.overview = o; renderBadges(o); renderSideSummary(o); renderComplianceOverview(o); }
+  catch (e) { /* 下方仍展示已有的概览数据，失败单独提示 */ }
+  let banned = Number(o.bannedUsers) || 0;
+  let restricted = 0;
+  let counted = false;
+  try {
+    const u = await api('users?' + qs({ page: 1, pageSize: 500 }));
+    const items = Array.isArray(u.items) ? u.items : [];
+    restricted = items.filter((x) => String(x.status) === 'restricted').length;
+    banned = items.filter((x) => String(x.status) === 'banned').length || banned;
+    counted = true;
+  } catch { /* 用户列表不可用时退回 overview 计数 */ }
+  const html = '<div class="cards small">' +
+    '<div class="card"><div class="k">已封禁账号</div><div class="v">' + fmt(banned) + '</div><div class="note">封禁将终止会员资格，请先核对付费权益</div></div>' +
+    '<div class="card"><div class="k">受限账号</div><div class="v">' + (counted ? fmt(restricted) : '—') + '</div><div class="note">' + (counted ? '限制功能 7–30 日' : '用户列表暂不可用，请前往用户与权限查看') + '</div></div>' +
+    '<div class="card' + (Number(o.overdueReports) > 0 ? ' alert' : '') + '"><div class="k">超时工单</div><div class="v">' + fmt(Number(o.overdueReports) || 0) + '</div><div class="note">需优先处置并留存依据</div></div>' +
+    '</div>';
+  setBody('sanctions', html);
+  setStatus('sanctions', counted ? '账号状态统计来自 /api/admin/users' : '账号状态统计部分来自 /api/admin/overview');
+}
+
+function userStatusPill(s) {
+  const key = String(s || 'active');
+  const cls = key === 'banned' ? 'red' : (key === 'restricted' ? 'amber' : 'green');
+  return pill(USER_STATUS[key] || key || '正常', cls);
+}
+
+async function loadUsers() {
+  const s = st.users;
+  const d = await api('users?' + qs({ q: s.q, page: s.page }));
+  const list = (Array.isArray(d.items) ? d.items : (Array.isArray(d.users) ? d.users : [])).map(stripSecrets);
+  s.items = list;
+  const rows = list.map((u) => {
+    const id = pick(u, ['id', 'uid'], '');
+    const name = pick(u, ['username', 'nickname', 'name'], '(未知)');
+    const base = 'data-id="' + esc(id) + '" data-label="' + esc(name) + '"';
+    return '<tr><td>' + txt(name) + '</td>' +
+      '<td>' + txt(maskPhone(pick(u, ['phone', 'mobile'], ''))) + '</td>' +
+      '<td>' + timeText(pick(u, ['createdAt', 'created_at', 'registeredAt'], '')) + '</td>' +
+      '<td>' + userStatusPill(pick(u, ['status'], 'active')) + '</td>' +
+      '<td>' + timeText(pick(u, ['until', 'restrictedUntil', 'statusUntil'], '')) + '</td>' +
+      '<td class="wrap">' + txt(pick(u, ['reason', 'statusReason'], '')) + '</td>' +
+      '<td><div class="row-actions">' +
+      '<button class="btn sm ghost" data-act="user-active" ' + base + '>恢复正常</button>' +
+      '<button class="btn sm" data-act="user-restrict" ' + base + '>限制功能 7–30 日</button>' +
+      '<button class="btn sm danger" data-act="user-ban" ' + base + '>封禁</button></div></td></tr>';
+  });
+  setBody('users', tableHtml(['用户名', '手机号(脱敏)', '注册时间', '账号状态', '限制期限', '原因', '操作'], rows, '没有符合条件的用户'));
+  renderPager('users', d);
+  setStatus('users', '已加载 ' + fmt(list.length) + ' 位用户 · 仅渲染白名单字段，凭据类字段已过滤');
+  // 从「违规处置」跳转过来时，定位用户并自动打开对应操作表单
+  if (s.pendingAction) {
+    const action = s.pendingAction;
+    s.pendingAction = '';
+    const q = String(s.q || '').toLowerCase();
+    const match = q ? list.find((u) => String(pick(u, ['id', 'uid'], '')).toLowerCase() === q ||
+      String(pick(u, ['username'], '')).toLowerCase() === q) : null;
+    if (match) openUserAction(action, pick(match, ['id', 'uid'], ''), pick(match, ['username'], ''));
+    else toast('未在当前页精确匹配到该用户，请手动在表格中选择目标账号', 'err');
+  }
+}
+
+async function loadAudit() {
+  const s = st.audit;
+  const d = await api('audit?' + qs({ action: s.action, page: s.page }));
+  const list = (Array.isArray(d.items) ? d.items : []).map(stripSecrets);
+  s.items = list;
+  const rows = list.map((a) => '<tr><td>' + timeText(pick(a, ['at', 'createdAt', 'time'], '')) + '</td>' +
+    '<td>' + txt(pick(a, ['actor'], '')) + '</td><td>' + txt(pick(a, ['action'], '')) + '</td>' +
+    '<td>' + txt(pick(a, ['targetType'], '')) + ' #' + txt(pick(a, ['targetId'], '')) + '</td>' +
+    '<td class="wrap">' + txt(pick(a, ['reason'], '')) + '</td>' +
+    '<td class="wrap">' + txt(pick(a, ['basis'], '')) + '</td>' +
+    '<td>' + txt(pick(a, ['ip'], '')) + '</td></tr>');
+  setBody('audit', tableHtml(['时间', '操作者', '动作', '对象', '原因', '依据', 'IP'], rows, '暂无审计记录'));
+  renderPager('audit', d);
+  setStatus('audit', '已加载 ' + fmt(list.length) + ' 条记录 · 追加写入、不可编辑或删除、法定留存不少于 6 个月');
+}
+
+async function loadWords() {
+  const d = await api('moderation/words');
+  const groups = normalizeBuiltin(d.builtin);
+  const custom = Array.isArray(d.custom) ? d.custom.map(String) : [];
+  st.words.custom = custom;
+  const builtinTotal = groups.reduce((n, g) => n + g.words.length, 0);
+  let html = '<h3>内置敏感词（只读 · 共 ' + fmt(builtinTotal) + ' 词 / ' + fmt(groups.length) + ' 类）</h3>';
+  html += groups.length ? groups.map((g) =>
+    '<details><summary>' + esc(g.name) + ' · ' + fmt(g.words.length) + ' 词（点击展开）</summary><div class="chips">' +
+    g.words.map((w) => '<span class="chip">' + esc(w) + '</span>').join('') + '</div></details>').join('')
+    : '<div class="empty">未返回内置词库</div>';
+  html += '<h3>自定义敏感词（可编辑 · 一行一词）</h3>' +
+    '<textarea id="customWords" rows="10" style="width:100%" placeholder="一行一个词，例如：\n示例词A\n示例词B">' + esc(custom.join('\n')) + '</textarea>' +
+    '<div class="toolbar" style="margin-top:10px"><button class="btn primary" data-act="words-save">保存自定义词</button>' +
+    '<span class="muted" style="font-size:12px">当前 ' + fmt(custom.length) + ' 词 · 保存后重启服务生效</span></div>';
+  setBody('words', html);
+  setStatus('words', '内置词只读；自定义词保存后写入配置，缓存场景下需重启服务生效');
+}
+
+/* 合规资料字段：只公示已经取得的资质与真实联系渠道。
+ * 严禁在此列表加入 ICP 经营许可证 / 网络文化经营许可证 / 视听许可证 /
+ * 算法备案号 / 生成式 AI 上线编号 / 400 电话 / 第三方认证徽章等未取得资质。 */
+const CFIELDS = [
+  { name: 'entityName', label: '运营主体名称', aliases: ['operatorName', 'company', 'entity', 'operator'] },
+  { name: 'uscc', label: '统一社会信用代码', aliases: ['creditCode', 'socialCreditCode', 'unifiedSocialCreditCode'] },
+  { name: 'registeredAddress', label: '注册地址', aliases: ['address', 'regAddress'] },
+  { name: 'icpNumber', label: 'ICP 备案号', aliases: ['icp', 'icpNo', 'icpBeian'] },
+  { name: 'icpUrl', label: 'ICP 备案查询链接', aliases: ['icpLink', 'icpLinkUrl'], type: 'url' },
+  { name: 'policeNumber', label: '公安联网备案号', aliases: ['police', 'gongan', 'policeBeian', 'gonganNumber'] },
+  { name: 'policeUrl', label: '公安备案查询链接', aliases: ['policeLink', 'gonganUrl'], type: 'url' },
+  { name: 'supportEmail', label: '客服邮箱（support）', aliases: ['emailSupport', 'support'], type: 'email' },
+  { name: 'legalEmail', label: '法务/举报邮箱（legal）', aliases: ['emailLegal', 'legal'], type: 'email' },
+  { name: 'privacyEmail', label: '隐私邮箱（privacy）', aliases: ['emailPrivacy', 'privacy'], type: 'email' },
+  { name: 'reportHotline', label: '举报热线', aliases: ['hotline', 'hotlineNumber', 'reportPhone'] },
+  { name: 'reportHotlineUrl', label: '举报热线/入口链接', aliases: ['hotlineUrl', 'reportUrl'], type: 'url' },
+  { name: 'copyrightYear', label: '版权年份', aliases: ['copyright', 'year'] },
+  { name: 'lastVerifiedAt', label: '最近核验日期', aliases: ['verifiedAt', 'lastVerified', 'verifiedDate'] },
+];
+
+function complianceValue(o, f) {
+  return pick(o, [f.name].concat(f.aliases || []), '');
+}
+
+async function loadCompliance() {
+  const d = await api('compliance');
+  const cfg = stripSecrets(d.config || d.data || d || {});
+  st.compliance.raw = cfg;
+  const fields = CFIELDS.map((f) =>
+    '<div class="field"><label for="cf_' + esc(f.name) + '">' + esc(f.label) + '</label>' +
+    '<input id="cf_' + esc(f.name) + '" data-cf="' + esc(f.name) + '" type="text" value="' + esc(complianceValue(cfg, f)) + '" placeholder="未填写"></div>').join('');
+  const html = '<form id="complianceForm" onsubmit="return false"><div class="tiers" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">' +
+    fields + '</div>' +
+    '<div class="toolbar" style="margin-top:6px"><button class="btn primary" data-act="compliance-save">保存合规资料</button>' +
+    '<span class="muted" style="font-size:12px">仅保存已核实字段；PUT 为部分更新</span></div></form>' +
+    '<div class="notice" style="margin-top:16px;margin-bottom:0">当前仅公示已取得的 <strong>ICP 备案</strong>与<strong>公安联网备案</strong>，以及真实可用的联系渠道；如未来取得其它资质，须核验后另行增加展示项。本表单不提供任何未取得资质的填写或展示位。</div>';
+  setBody('compliance', html);
+  setStatus('compliance', '已加载合规配置 · 请勿填写尚未取得或无法核验的资质');
+}
+
+async function loadAnnouncements() {
+  const d = await api('announcements');
+  const list = Array.isArray(d.items) ? d.items : (Array.isArray(d.announcements) ? d.announcements : []);
+  const rows = list.map((a) => '<tr><td>' + txt(pick(a, ['id'], '')) + '</td>' +
+    '<td class="wrap">' + txt(pick(a, ['title'], '')) + '</td>' +
+    '<td class="wrap">' + txt(pick(a, ['body', 'content'], '')) + '</td>' +
+    '<td>' + timeText(pick(a, ['createdAt', 'at', 'publishedAt'], '')) + '</td></tr>');
+  const html = tableHtml(['ID', '标题', '正文', '发布时间'], rows, '暂无公告') +
+    '<h3 style="margin-top:18px">新建公告</h3>' +
+    '<div class="field"><label for="annTitle">标题 <span class="req">*</span></label><input id="annTitle" type="text" placeholder="公告标题" style="width:100%"></div>' +
+    '<div class="field"><label for="annBody">正文 <span class="req">*</span></label><textarea id="annBody" rows="4" placeholder="公告正文" style="width:100%"></textarea></div>' +
+    '<div class="toolbar"><button class="btn primary" data-act="announcement-create">发布公告</button></div>';
+  setBody('announcements', html);
+  setStatus('announcements', '共 ' + fmt(list.length) + ' 条公告');
+}
+
+/* =====================================================================
+ * 5. 详情弹窗
+ * ===================================================================== */
+
+function topicDetailHtml(d) {
+  const t = stripSecrets(d.topic || d || {});
+  const replies = Array.isArray(d.replies) ? d.replies : [];
+  let html = '<div class="notice">以下为内容原文与隐藏留痕（只读）。所有下架/恢复操作均保留原文快照。</div>';
+  html += '<h3>帖子基本信息</h3>' + renderKv(t);
+  html += '<h3>正文</h3><div class="detailbox">' + txt(pick(t, ['body', 'content'], '')) + '</div>';
+  const media = pick(t, ['media'], []);
+  html += '<h3>媒体与定位</h3>';
+  if (Array.isArray(media) && media.length) {
+    html += '<div class="chips">' + media.map((m) => {
+      const u = (typeof m === 'object') ? pick(m, ['url', 'src', 'path'], '') : String(m);
+      return '<a class="chip" href="' + safeUrl(u) + '" target="_blank" rel="noopener noreferrer">' + txt(u || '媒体文件') + '</a>';
+    }).join('') + '</div>';
+  } else if (media && typeof media === 'object') {
+    html += renderKv(media);
+  } else {
+    html += '<div class="muted">无媒体附件</div>';
+  }
+  const loc = pick(t, ['location'], '');
+  if (loc) html += '<div class="detailbox" style="margin-top:8px">定位：' + txt(typeof loc === 'object' ? JSON.stringify(loc) : loc) + '</div>';
+  html += '<h3>回复列表（' + fmt(replies.length) + '）</h3>';
+  html += replies.length ? '<ul class="timeline">' + replies.map((r) => {
+    const e = stripSecrets(r || {});
+    return '<li><div class="tl-t">' + timeText(pick(e, ['createdAt', 'created_at'], '')) + ' · ' + txt(pick(e, ['username', 'author', 'uid'], '')) +
+      ' · ' + (isHidden(e) ? '已隐藏' : '正常') + '</div><div class="tl-n">' + txt(pick(e, ['body', 'content', 'text'], '')) + '</div></li>';
+  }).join('') + '</ul>' : '<div class="muted">暂无回复</div>';
+  return html;
+}
+
+function reportDetailHtml(d) {
+  const r = stripSecrets(d.report || d || {});
+  let html = '<div class="notice">工单原文快照与处置时间线均为只读留痕，不可编辑或删除。</div>';
+  html += '<h3>工单基本信息</h3>' + renderKv(r);
+  html += '<h3>被举报对象原文快照 targetSnapshot</h3>' + renderKv(r.targetSnapshot);
+  html += '<h3>处置时间线 timeline</h3>' + timelineHtml(r.timeline);
+  html += '<h3>申诉信息 appeal</h3>' + appealHtml(r.appeal);
+  return html;
+}
+
+/* =====================================================================
+ * 6. 操作表单与写操作
+ * ===================================================================== */
+
+function hideFields() {
+  return [
+    { name: 'reason', label: '处置原因', type: 'textarea', rows: 3, required: true, placeholder: '请写明具体违规事实，例如：帖子正文含第四章严禁内容…', help: '处置原因必填，将写入审计日志并用于后续申诉复核。' },
+    { name: 'basis', label: '依据（社区守则条款）', type: 'select', required: true,
+      options: [{ value: '', label: '请选择依据' }].concat(BASIS_OPTIONS), help: '对应《社区内容守则》条款或法定处置依据。' },
+  ];
+}
+
+function openHideForm(kind, id, label) {
+  const isTopic = kind === 'topic';
+  const urlBase = isTopic ? 'forum/topics/' : 'forum/replies/';
+  confirmStep('二次确认 · 删除（下架）',
+    '即将对「' + String(label || id).slice(0, 80) + '」执行删除（下架）。内容将被隐藏并保留原文快照，可恢复；该操作会写入不可删除的审计日志。请确认已核对对象。',
+    () => openForm({
+      title: '删除（下架）· 填写处置原因与依据',
+      note: '内容将被隐藏并保留原文快照，可恢复（软删除，符合留痕要求）。原因与依据必填。',
+      danger: true,
+      submitText: '确认下架',
+      fields: hideFields(),
+      onSubmit: async (v) => {
+        await api(urlBase + encodeURIComponent(id) + '/hide', { method: 'POST', body: { reason: v.reason, basis: v.basis } });
+        toast('已下架，原文快照已保留，可随时恢复', 'ok');
+        await Promise.all([loadSection(isTopic ? 'topics' : 'replies'), refreshOverview().catch(() => {})]);
+      },
+    }));
+}
+
+function openRestoreForm(kind, id, label) {
+  const isTopic = kind === 'topic';
+  const urlBase = isTopic ? 'forum/topics/' : 'forum/replies/';
+  confirmStep('二次确认 · 恢复内容',
+    '即将恢复「' + String(label || id).slice(0, 80) + '」。恢复后内容重新可见，操作会写入不可删除的审计日志。请确认已核对对象与申诉/复核结论。',
+    () => openForm({
+      title: '恢复内容 · 填写恢复原因',
+      note: '软删除内容保留原文快照，恢复后重新可见。恢复原因必填并写入审计日志。',
+      submitText: '确认恢复',
+      fields: [{ name: 'reason', label: '恢复原因', type: 'textarea', rows: 3, required: true, placeholder: '例如：申诉复核通过，原处置系误判，恢复内容并补足权益' }],
+      onSubmit: async (v) => {
+        await api(urlBase + encodeURIComponent(id) + '/restore', { method: 'POST', body: { reason: v.reason } });
+        toast('内容已恢复', 'ok');
+        await Promise.all([loadSection(isTopic ? 'topics' : 'replies'), refreshOverview().catch(() => {})]);
+      },
+    }));
+}
+
+function openUserAction(action, id, label) {
+  const who = String(label || id);
+  if (action === 'user-ban') {
+    confirmStep('二次确认 · 封禁账号',
+      '即将封禁账号「' + who.slice(0, 60) + '」。封禁会终止会员资格与剩余额度，请务必人工核对该账号是否为付费会员、是否存在误判；误判经申诉复核后须恢复账号并补足权益。',
+      () => openForm({
+        title: '封禁账号 · ' + who,
+        note: '守则 6.1：因严重违规封禁不予退款；若系误判，经申诉复核确认后恢复账号并补足受限期间的权益。请在本表单记录原因。',
+        danger: true, submitText: '确认封禁',
+        fields: [
+          { name: 'reason', label: '封禁原因', type: 'textarea', rows: 3, required: true, placeholder: '请写明严重违规事实与处置依据' },
+          { name: 'basis', label: '依据', type: 'select', required: true, options: [{ value: '', label: '请选择依据' }].concat(BASIS_OPTIONS) },
+        ],
+        onSubmit: async (v) => {
+          await api('users/' + encodeURIComponent(id) + '/status', { method: 'POST', body: { status: 'banned', reason: v.reason + '（依据：' + v.basis + '）' } });
+          toast('账号已封禁', 'ok');
+          await Promise.all([loadSection('users'), refreshOverview().catch(() => {})]);
+        },
+      }));
+    return;
+  }
+  if (action === 'user-restrict') {
+    const today = new Date().toISOString().slice(0, 10);
+    openForm({
+      title: '限制功能 7–30 日 · ' + who,
+      note: '守则 6.1：限制功能的付费会员保留会员资格与剩余额度，限制期不计入订阅有效期（须顺延）。请人工核对付费权益后再执行。',
+      submitText: '确认限制',
+      fields: [
+        { name: 'from', label: '起始日期', type: 'date', required: true, value: today },
+        { name: 'until', label: '结束日期', type: 'date', required: true,
+          validate: (v, all) => {
+            const a = new Date(all.from), b = new Date(v);
+            if (isNaN(a.getTime()) || isNaN(b.getTime())) return '请填写有效的起止日期';
+            const days = Math.round((b - a) / 86400000) + 1;
+            if (days < 7 || days > 30) return '限制时长必须在 7–30 日之间（当前 ' + days + ' 日）';
+            return '';
+          } },
+        { name: 'reason', label: '限制原因', type: 'textarea', rows: 3, required: true, placeholder: '请写明重复违规事实、付费权益处理方式' },
+      ],
+      onSubmit: async (v) => {
+        const reason = '[自 ' + v.from + ' 起至 ' + v.until + ']' + v.reason;
+        await api('users/' + encodeURIComponent(id) + '/status', { method: 'POST', body: { status: 'restricted', until: v.until, reason: reason } });
+        toast('已限制功能，操作已写入审计日志', 'ok');
+        await Promise.all([loadSection('users'), refreshOverview().catch(() => {})]);
+      },
+    });
+    return;
+  }
+  openForm({
+    title: '恢复正常 · ' + who,
+    note: '账号状态将恢复为 active；如属误判纠正，请同时核对并补足付费会员权益。',
+    submitText: '确认恢复',
+    fields: [{ name: 'reason', label: '操作说明', type: 'textarea', rows: 3, required: true, placeholder: '例如：申诉复核通过 / 限制期届满' }],
+    onSubmit: async (v) => {
+      await api('users/' + encodeURIComponent(id) + '/status', { method: 'POST', body: { status: 'active', reason: v.reason } });
+      toast('账号已恢复正常', 'ok');
+      await Promise.all([loadSection('users'), refreshOverview().catch(() => {})]);
+    },
+  });
+}
+
+function csvCell(v) {
+  let s = (v === null || v === undefined) ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+  if (/^[=+\-@]/.test(s)) s = "'" + s; // 防 CSV 公式注入
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+
+async function exportAuditCsv() {
+  const s = st.audit;
+  const all = [];
+  const seen = new Set();
+  for (let p = 1; p <= 20; p++) {
+    let d;
+    try { d = await api('audit?' + qs({ action: s.action, page: p })); }
+    catch (e) { if (p === 1) throw e; break; }
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (!items.length) break;
+    items.forEach((a) => {
+      const safe = stripSecrets(a);
+      const key = String(pick(safe, ['id'], '')) || JSON.stringify(safe);
+      if (!seen.has(key)) { seen.add(key); all.push(safe); }
+    });
+    const pages = Math.max(1, Math.ceil((Number(d.total) || 0) / (Number(d.pageSize) || 10)));
+    if (p >= pages || all.length >= 1000) break;
+  }
+  if (!all.length) { toast('当前筛选条件下没有可导出的审计记录', 'err'); return; }
+  const head = ['时间', '操作者', '动作', '对象类型', '对象ID', '原因', '依据', 'IP'];
+  const lines = [head.map(csvCell).join(',')];
+  all.forEach((a) => lines.push([
+    pick(a, ['at', 'createdAt', 'time'], ''), pick(a, ['actor'], ''), pick(a, ['action'], ''),
+    pick(a, ['targetType'], ''), pick(a, ['targetId'], ''), pick(a, ['reason'], ''),
+    pick(a, ['basis'], ''), pick(a, ['ip'], ''),
+  ].map(csvCell).join(',')));
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'admin-audit-' + new Date().toISOString().slice(0, 10) + '.csv';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast('已导出 ' + fmt(all.length) + ' 条审计记录（CSV）', 'ok');
+}
+
+/** 点击动作统一分发；返回 Promise，外层统一兜底错误提示。 */
+async function handleAction(act, el) {
+  const id = el.dataset.id === undefined ? '' : el.dataset.id;
+  const label = el.dataset.label === undefined ? '' : el.dataset.label;
+  switch (act) {
+    case 'nav': activate(el.dataset.section); return;
+    case 'page': {
+      const key = el.dataset.key;
+      if (st[key]) { st[key].page = Number(el.dataset.page) || 1; await loadSection(key); }
+      return;
+    }
+    case 'retry': await loadSection(el.dataset.key); return;
+    case 'modal-cancel': closeModal(); return;
+    case 'modal-ok': {
+      const btn = document.getElementById('modalOk');
+      if (!modalState.onOk) { closeModal(); return; }
+      if (btn) btn.disabled = true;
+      try { await modalState.onOk(); }
+      catch (e) { setModalError(e && e.message ? e.message : '操作失败'); if (btn) btn.disabled = false; toast(e && e.message ? e.message : '操作失败', 'err'); }
+      return;
+    }
+    case 'topic-view':
+    case 'reply-view': {
+      const isTopic = act === 'topic-view';
+      const d = isTopic ? await api('forum/topics/' + encodeURIComponent(id)) :
+        { topic: { id: id, body: label }, replies: [] };
+      showDetail(isTopic ? '帖子详情 · ' + String(pick(d.topic || {}, ['title'], id)).slice(0, 40) : '回复详情',
+        isTopic ? topicDetailHtml(d) :
+          '<div class="notice">当前契约未提供单条回复详情接口，以下为该行已知信息；完整上下文请到「帖子管理」查看对应帖子。</div>' +
+          renderKv({ 回复ID: id, 内容摘要: label }));
+      return;
+    }
+    case 'topic-hide': openHideForm('topic', id, label); return;
+    case 'topic-restore': openRestoreForm('topic', id, label); return;
+    case 'reply-hide': openHideForm('reply', id, label); return;
+    case 'reply-restore': openRestoreForm('reply', id, label); return;
+    case 'report-view': {
+      const d = await api('reports/' + encodeURIComponent(id));
+      showDetail('工单详情 · ' + String(id).slice(0, 40), reportDetailHtml(d));
+      return;
+    }
+    case 'report-ack': {
+      openForm({
+        title: '受理工单 · ' + id,
+        note: '受理后工单进入 processing，受理人与时间将写入 timeline。',
+        submitText: '确认受理',
+        fields: [{ name: 'assignee', label: '受理人', type: 'text', required: true, placeholder: '处理人姓名 / 工号' }],
+        onSubmit: async (v) => {
+          await api('reports/' + encodeURIComponent(id) + '/ack', { method: 'POST', body: { assignee: v.assignee } });
+          toast('工单已受理', 'ok');
+          await Promise.all([loadSection('reports'), refreshOverview().catch(() => {})]);
+        },
+      });
+      return;
+    }
+    case 'report-resolve': {
+      openForm({
+        title: '处置工单 · ' + id,
+        note: '请依据举报材料选择处置动作；处置说明与法规依据必填，结果写入工单时间线与审计日志。',
+        danger: true, submitText: '提交处置',
+        fields: [
+          { name: 'action', label: '处置动作', type: 'select', required: true,
+            options: [{ value: '', label: '请选择处置动作' }].concat(RESOLVE_ACTIONS) },
+          { name: 'note', label: '处置说明', type: 'textarea', rows: 3, required: true, placeholder: '写明核实过程、处置结论、付费权益处理方式（如涉及）' },
+          { name: 'basis', label: '法规依据', type: 'text', required: true, placeholder: '如《网络信息内容生态治理规定》《社区内容守则》第四章' },
+          { name: 'reportedToAuthority', label: '已向主管部门报告', type: 'checkbox' },
+          { name: 'notifyUser', label: '已通知当事人', type: 'checkbox', value: true },
+          { name: 'confirmChecked', label: '我确认已核对工单材料、原文快照与处置依据', type: 'checkbox', required: true },
+        ],
+        onSubmit: async (v) => {
+          await api('reports/' + encodeURIComponent(id) + '/resolve', {
+            method: 'POST',
+            body: {
+              action: v.action, note: v.note, basis: v.basis,
+              reportedToAuthority: !!v.reportedToAuthority, notifyUser: !!v.notifyUser,
+            },
+          });
+          toast('工单处置已提交', 'ok');
+          await Promise.all([loadSection('reports'), refreshOverview().catch(() => {})]);
+        },
+      });
+      return;
+    }
+    case 'appeal-view': {
+      const d = await api('reports/' + encodeURIComponent(id));
+      const r = d.report || d;
+      showDetail('申诉详情 · ' + String(id).slice(0, 40),
+        '<div class="notice warn">守则 7.2：15 日内提交申诉、7 个工作日内复核；涉及付费会员误判的，复核确认后恢复账号并补足权益。</div>' +
+        '<h3>申诉内容与证明材料</h3>' + appealHtml(r.appeal) +
+        '<h3>原处置时间线</h3>' + timelineHtml(r.timeline) +
+        '<h3>工单基本信息</h3>' + renderKv(r));
+      return;
+    }
+    case 'appeal-approve':
+    case 'appeal-uphold': {
+      const approve = act === 'appeal-approve';
+      const result = approve ? 'approved' : 'upheld';
+      const d = await api('reports/' + encodeURIComponent(id)).catch(() => ({ report: null }));
+      const r = d.report || d || null;
+      openForm({
+        title: (approve ? '通过申诉（恢复）' : '维持原处置') + ' · ' + id,
+        note: approve
+          ? '通过后将恢复被处置内容与/或账号。涉及付费会员误判的，请同步人工补足受限期间的权益与订阅期顺延。'
+          : '维持原处置需向当事人说明理由与依据，并保留后续申诉/监管投诉权利。',
+        danger: !approve,
+        submitText: approve ? '确认通过并恢复' : '确认维持',
+        fields: [
+          { name: 'appealView', label: '申诉内容与证明材料（只读）', type: 'static', html: appealHtml(r && r.appeal) },
+          { name: 'reviewNote', label: '复核说明', type: 'textarea', rows: 4, required: true,
+            placeholder: '写明复核过程、结论依据、付费权益补足情况（如涉及）' },
+        ],
+        onSubmit: async (v) => {
+          await api('reports/' + encodeURIComponent(id) + '/appeal-review', {
+            method: 'POST', body: { result: result, reviewNote: v.reviewNote },
+          });
+          toast(approve ? '申诉通过，已提交恢复处置' : '已维持原处置', 'ok');
+          await Promise.all([loadSection('appeals'), loadSection('reports'), refreshOverview().catch(() => {})]);
+        },
+      });
+      return;
+    }
+    case 'user-active':
+    case 'user-restrict':
+    case 'user-ban': openUserAction(act, id, label); return;
+    case 'sanction-goto': {
+      const uid = String((document.getElementById('sanctionUid') || {}).value || '').trim();
+      const action = String((document.getElementById('sanctionAction') || {}).value || 'user-restrict');
+      if (!uid) { toast('请先填写用户 UID 或用户名', 'err'); return; }
+      st.users.q = uid;
+      st.users.page = 1;
+      st.users.pendingAction = action;
+      const input = document.querySelector('[data-filter="users.q"]');
+      if (input) input.value = uid;
+      activate('users');
+      toast('已定位到用户与权限，请核对账号后完成处置', 'ok');
+      return;
+    }
+    case 'words-save': {
+      const ta = document.getElementById('customWords');
+      const lines = String((ta && ta.value) || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+      const unique = [];
+      lines.forEach((w) => { if (unique.indexOf(w) < 0) unique.push(w); });
+      await api('moderation/words', { method: 'PUT', body: { custom: unique } });
+      toast('已保存 ' + fmt(unique.length) + ' 个自定义词，重启服务后生效', 'ok');
+      await loadSection('words');
+      return;
+    }
+    case 'compliance-save': {
+      const payload = {};
+      document.querySelectorAll('#complianceForm [data-cf]').forEach((input) => {
+        payload[input.dataset.cf] = String(input.value || '').trim();
+      });
+      await api('compliance', { method: 'PUT', body: payload });
+      toast('合规资料已保存', 'ok');
+      await loadSection('compliance');
+      return;
+    }
+    case 'announcement-create': {
+      const title = String((document.getElementById('annTitle') || {}).value || '').trim();
+      const body = String((document.getElementById('annBody') || {}).value || '').trim();
+      if (!title || !body) { toast('标题与正文均为必填项', 'err'); return; }
+      await api('announcements', { method: 'POST', body: { title: title, body: body } });
+      toast('公告已发布', 'ok');
+      await loadSection('announcements');
+      return;
+    }
+    case 'audit-export': {
+      await exportAuditCsv();
+      return;
+    }
+    default: return;
+  }
+}
+
+/* =====================================================================
+ * 7. 事件绑定（事件委托，避免任何内联 onclick）
+ * ===================================================================== */
+
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest ? ev.target.closest('[data-act]') : null;
+  if (!el || el.disabled) return;
+  ev.preventDefault();
+  Promise.resolve(handleAction(el.dataset.act, el)).catch((e) => {
+    toast(e && e.message ? e.message : '操作失败，请重试', 'err');
+  });
+});
+
+let filterTimer = null;
+document.addEventListener('input', (ev) => {
+  const el = ev.target.closest ? ev.target.closest('[data-filter]') : null;
+  if (!el) return;
+  const parts = String(el.dataset.filter || '').split('.');
+  const key = parts[0], field = parts[1];
+  if (!key || !field || !st[key]) return;
+  clearTimeout(filterTimer);
+  const value = String(el.value || '').trim();
+  filterTimer = setTimeout(() => {
+    st[key][field] = value;
+    st[key].page = 1;
+    loadSection(key);
+  }, 350);
+});
+
+document.addEventListener('change', (ev) => {
+  const el = ev.target.closest ? ev.target.closest('[data-filter-select]') : null;
+  if (!el) return;
+  const parts = String(el.dataset.filterSelect || '').split('.');
+  const key = parts[0], field = parts[1];
+  if (!key || !field || !st[key]) return;
+  st[key][field] = String(el.value || '').trim();
+  st[key].page = 1;
+  loadSection(key);
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !document.getElementById('modal').hidden) closeModal();
+  if (ev.key === 'Enter' && ev.target && ev.target.dataset && ev.target.dataset.filter) {
+    clearTimeout(filterTimer);
+    const parts = String(ev.target.dataset.filter).split('.');
+    const key = parts[0], field = parts[1];
+    if (key && field && st[key]) {
+      st[key][field] = String(ev.target.value || '').trim();
+      st[key].page = 1;
+      loadSection(key);
+    }
+  }
+});
+
+document.getElementById('modal').addEventListener('click', (ev) => {
+  if (ev.target === ev.currentTarget) closeModal();
+});
+
+document.getElementById('logout').onclick = async () => {
+  try { await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' }); }
+  catch { /* 即使请求失败也回到登录页 */ }
+  location.href = '/admin';
+};
+
+/* =====================================================================
+ * 8. 原有运营看板渲染（完整保留 DOM id 与功能，新增 HTML 转义）
+ * ===================================================================== */
 
 async function load() {
   try {
     const r = await fetch('/api/admin/stats', { credentials: 'same-origin' });
     if (r.status === 401) { location.href = '/admin'; return; }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
     render(d);
-  } catch { /* 由 SSE 或轮询兜底 */ }
+    setStatus('dashboard', '');
+  } catch (e) {
+    setStatus('dashboard', '运营数据加载失败：' + esc(e && e.message ? e.message : '网络异常') + '（实时流或 5 秒轮询会自动重试）', true);
+  }
 }
 
 function render(d) {
-  document.getElementById('sub').innerHTML =
-    `数据时间 ${d.generatedAt.replace('T', ' ').slice(0, 19)} · 今日真人 ${d.visits.humanToday} / 总 ${d.today} · 数据自 ${d.firstDate || d.today} 起 <span id="live" class="live ${liveMode}">${liveText}</span>`;
+  const v = (d && d.visits) || {};
+  const a = (d && d.assets) || {};
+  const last14 = Array.isArray(v.last14) ? v.last14 : [];
+  const byHour = Array.isArray(v.byHour) ? v.byHour : new Array(24).fill(0);
+  const topPaths = Array.isArray(v.topPaths) ? v.topPaths : [];
+  const recent = Array.isArray(v.recent) ? v.recent : [];
+  const recentUsers = Array.isArray(a.recentUsers) ? a.recentUsers : [];
+  const recentPlans = Array.isArray(a.recentPlans) ? a.recentPlans : [];
+  const generatedAt = String((d && d.generatedAt) || new Date().toISOString()).replace('T', ' ').slice(0, 19);
+  st.statsRendered = true;
 
-  // KPI
-  const v = d.visits, a = d.assets;
+  document.getElementById('sub').innerHTML =
+    '数据时间 ' + esc(generatedAt) + ' · 今日真人 ' + fmt(v.humanToday) + ' / 总 ' + fmt(d && d.today) +
+    ' · 数据自 ' + esc(v.firstDate || (d && d.today) || '—') + ' 起 <span id="live" class="live ' + esc(liveMode) + '">' + esc(liveText) + '</span>';
+
   const kpis = [
     ['今日真人访问', fmt(v.humanToday), 'real', '已剔除SW心跳/爬虫/静态资源'],
     ['今日总访问', fmt(v.today), '', '含机器流量，会虚高'],
@@ -145,74 +1775,72 @@ function render(d) {
     ['注册用户', fmt(a.users), '', ''],
     ['改装方案', fmt(a.plans), '', ''],
     ['轮毂配置', fmt(a.wheels), '', ''],
-    ['社区帖/回', `${fmt(a.forumTopics)}/${fmt(a.forumReplies)}`, '', ''],
+    ['社区帖/回', fmt(a.forumTopics) + '/' + fmt(a.forumReplies), '', ''],
     ['资讯文章', fmt(a.news), '', ''],
   ];
   document.getElementById('kpi').innerHTML = kpis.map(([k, val, cls, note]) =>
-    `<div class="card ${cls}"><div class="k">${k}</div><div class="v">${val}</div>${note ? `<div class="note">${note}</div>` : ''}</div>`).join('');
+    '<div class="card ' + esc(cls) + '"><div class="k">' + esc(k) + '</div><div class="v">' + esc(val) + '</div>' +
+    (note ? '<div class="note">' + esc(note) + '</div>' : '') + '</div>').join('');
 
-  // 14天柱状图
-  const max = Math.max(1, ...v.last14.map(x => x.views));
-  document.getElementById('chart').innerHTML = v.last14.map(x => {
-    const h = Math.round((x.views / max) * 120);
-    const mm = x.date.slice(5);
-    return `<div class="bar" title="${x.date}：访问 ${x.views}，独立IP ${x.uniq}">
-      <div class="num">${x.views || ''}</div>
-      <div class="col" style="height:${h}px"></div>
-      <div class="lab">${mm}</div></div>`;
+  const max = Math.max(1, ...last14.map((x) => Number(x && x.views) || 0));
+  document.getElementById('chart').innerHTML = last14.map((x) => {
+    const views = Number(x && x.views) || 0;
+    const uniq = Number(x && x.uniq) || 0;
+    const date = String((x && x.date) || '');
+    const h = Math.round((views / max) * 120);
+    return '<div class="bar" title="' + esc(date) + '：访问 ' + fmt(views) + '，独立IP ' + fmt(uniq) + '">' +
+      '<div class="num">' + (views || '') + '</div><div class="col" style="height:' + h + 'px"></div>' +
+      '<div class="lab">' + esc(date.slice(5)) + '</div></div>';
   }).join('');
 
-  // 24小时分布
-  const bh = v.byHour || new Array(24).fill(0);
-  const maxH = Math.max(1, ...bh);
+  const maxH = Math.max(1, ...byHour.map((n) => Number(n) || 0));
   const curH = (new Date().getUTCHours() + 8) % 24;
-  document.getElementById('chart24').innerHTML = bh.map((n, i) => {
+  document.getElementById('chart24').innerHTML = byHour.map((raw, i) => {
+    const n = Number(raw) || 0;
     const h = Math.round((n / maxH) * 100);
-    return `<div class="bar ${i === curH ? 'cur' : ''}" title="${i}:00-${i}:59 共 ${n} 次">
-      <div class="num">${n || ''}</div><div class="col" style="height:${h}px"></div>
-      <div class="lab">${i}</div></div>`;
+    return '<div class="bar ' + (i === curH ? 'cur' : '') + '" title="' + i + ':00-' + i + ':59 共 ' + n + ' 次">' +
+      '<div class="num">' + (n || '') + '</div><div class="col" style="height:' + h + 'px"></div>' +
+      '<div class="lab">' + i + '</div></div>';
   }).join('');
 
-  // 访问端分布
   const dev = v.byDevice || { mobile: 0, desktop: 0, bot: 0, other: 0 };
-  const devTotal = (dev.mobile + dev.desktop + dev.bot + dev.other) || 1;
-  const devRows = [['📱 手机', dev.mobile], ['💻 电脑', dev.desktop], ['🤖 爬虫/程序', dev.bot], ['❓ 其他', dev.other]];
+  const devTotal = ((Number(dev.mobile) || 0) + (Number(dev.desktop) || 0) + (Number(dev.bot) || 0) + (Number(dev.other) || 0)) || 1;
+  const devRows = [['📱 手机', Number(dev.mobile) || 0], ['💻 电脑', Number(dev.desktop) || 0],
+    ['🤖 爬虫/程序', Number(dev.bot) || 0], ['❓ 其他', Number(dev.other) || 0]];
   document.getElementById('devices').innerHTML = devRows.map(([k, n]) => {
     const pct = Math.round((n / devTotal) * 100);
-    return `<div class="devrow"><span class="devk">${k}</span><span class="devbar"><i style="width:${pct}%"></i></span><span class="devn">${fmt(n)} (${pct}%)</span></div>`;
+    return '<div class="devrow"><span class="devk">' + esc(k) + '</span><span class="devbar"><i style="width:' + pct + '%"></i></span>' +
+      '<span class="devn">' + fmt(n) + ' (' + pct + '%)</span></div>';
   }).join('');
 
-  // 热门页
-  document.querySelector('#topPages tbody').innerHTML = (v.topPaths.length
-    ? v.topPaths.map(p => `<tr><td class="path">${p.path}</td><td>${fmt(p.count)}</td></tr>`).join('')
-    : `<tr><td colspan="2" class="muted">暂无页面访问记录</td></tr>`);
+  document.querySelector('#topPages tbody').innerHTML = (topPaths.length
+    ? topPaths.map((p) => '<tr><td class="path">' + txt(p && p.path) + '</td><td>' + fmt(p && p.count) + '</td></tr>').join('')
+    : '<tr><td colspan="2" class="muted">暂无页面访问记录</td></tr>');
 
-  // 最近访客
-  document.querySelector('#recent tbody').innerHTML = (v.recent.length
-    ? v.recent.map(e => `<tr><td>${e.t}</td><td>${e.ip}</td><td class="path">${e.path}</td><td class="ua">${hostOf(e.ref)} ${shortUa(e.ua)}</td></tr>`).join('')
-    : `<tr><td colspan="4" class="muted">暂无访客记录</td></tr>`);
+  document.querySelector('#recent tbody').innerHTML = (recent.length
+    ? recent.map((e) => '<tr><td>' + txt(e && e.t) + '</td><td>' + txt(e && e.ip) + '</td>' +
+      '<td class="path">' + txt(e && e.path) + '</td><td class="ua">' +
+      esc(hostOf(e && e.ref)) + ' ' + esc(shortUa(e && e.ua)) + '</td></tr>').join('')
+    : '<tr><td colspan="4" class="muted">暂无访客记录</td></tr>');
 
-  // 资产卡
   document.getElementById('assets').innerHTML = [
     ['用户', fmt(a.users)], ['方案', fmt(a.plans)], ['轮毂', fmt(a.wheels)],
     ['帖子', fmt(a.forumTopics)], ['回复', fmt(a.forumReplies)], ['资讯', fmt(a.news)],
-  ].map(([k, val]) => `<div class="card"><div class="k">${k}</div><div class="v small">${val}</div></div>`).join('');
+  ].map(([k, val]) => '<div class="card"><div class="k">' + esc(k) + '</div><div class="v small">' + esc(val) + '</div></div>').join('');
 
-  // 最近用户
-  document.querySelector('#recentUsers tbody').innerHTML = (a.recentUsers.length
-    ? a.recentUsers.map(u => `<tr><td>${u.username}</td><td class="muted">${u.email || u.phone || '—'}</td></tr>`).join('')
-    : `<tr><td colspan="2" class="muted">暂无用户</td></tr>`);
+  document.querySelector('#recentUsers tbody').innerHTML = (recentUsers.length
+    ? recentUsers.map((u) => '<tr><td>' + txt(u && u.username) + '</td><td class="muted">' +
+      txt((u && (u.email || u.phone)) || '—') + '</td></tr>').join('')
+    : '<tr><td colspan="2" class="muted">暂无用户</td></tr>');
 
-  // 最近方案
-  document.querySelector('#recentPlans tbody').innerHTML = (a.recentPlans.length
-    ? a.recentPlans.map(p => `<tr><td class="muted">${p.id}</td><td class="muted">${new Date(p.mtime).toLocaleString('zh-CN')}</td></tr>`).join('')
-    : `<tr><td colspan="2" class="muted">暂无方案</td></tr>`);
+  document.querySelector('#recentPlans tbody').innerHTML = (recentPlans.length
+    ? recentPlans.map((p) => {
+      const dt = new Date(p && p.mtime);
+      const when = isNaN(dt.getTime()) ? '—' : dt.toLocaleString('zh-CN');
+      return '<tr><td class="muted">' + txt(p && p.id) + '</td><td class="muted">' + esc(when) + '</td></tr>';
+    }).join('')
+    : '<tr><td colspan="2" class="muted">暂无方案</td></tr>');
 }
-
-document.getElementById('logout').onclick = async () => {
-  await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' });
-  location.href = '/admin';
-};
 
 /* ----------------- 实时连接：优先 SSE，失败回退轮询 ----------------- */
 let liveMode = 'off', liveText = '● 连接中';
@@ -235,18 +1863,19 @@ function startPolling() {
 function connectStream() {
   const es = new EventSource('/api/admin/stream', { withCredentials: true });
   es.onmessage = (ev) => {
-    try { setLive('on', '● 实时'); render(JSON.parse(ev.data)); } catch {}
+    try { setLive('on', '● 实时'); render(JSON.parse(ev.data)); setStatus('dashboard', ''); } catch {}
   };
   es.onerror = () => {
     es.close();
     setLive('off', '● 重连中');
-    // 1.5s 后改用轮询兜底
     setTimeout(startPolling, 1500);
   };
 }
 
-load();              // 先拉一帧，保证立刻有内容
-connectStream();     // 再建立实时流
+/* ----------------- 启动 ----------------- */
+const initialKey = (location.hash || '').replace(/^#/, '');
+activate(SECTION_LOADERS[initialKey] ? initialKey : 'dashboard');
+connectStream();
 </script>
 </body>
 </html>

@@ -1241,22 +1241,89 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
     return newsApi;
   }
 
-  // 页脚：协议常驻入口。用户注册时勾选过，但仍需随时可回查——
-  // 只放在注册弹窗里、之后无法查看，发生争议时难以证明用户有合理机会阅读。
+  /* 页脚：分组、有层级的合规公示（2026-12-02 重做）。
+   * ① 站点：协议 / 说明类文档统一走 openLegalModal(key)，注册时勾选过的内容随时可回查；
+   * ② 举报与反馈：站内举报弹窗 + 12377 官方入口；
+   * ③ 主体与备案：运营主体、统一社会信用代码、两个备案号、举报邮箱与版权行。
+   * 双备案号为法规要求的公示节点，文案与查询链接勿删。 */
   const legalFoot = el('div', { class: 'garage-legal' });
-  for (const [key, label] of [
-    ['agreement', '用户协议'],
-    ['guidelines', '社区内容守则'],
-  ]) {
-    legalFoot.appendChild(
-      el('button', { class: 'garage-legal__link', type: 'button', onClick: () => openLegalModal(key) }, label)
+
+  /** 生成一组页脚项；label 为空时不渲染分组标题。 */
+  function legalGroup(label, items) {
+    const group = el('div', { class: 'garage-legal__group' });
+    if (label) group.appendChild(el('span', { class: 'garage-legal__label' }, label));
+    const row = el('div', { class: 'garage-legal__items' });
+    for (const item of items) row.appendChild(item);
+    group.appendChild(row);
+    return group;
+  }
+
+  /** 文档型入口：打开 docs/legal 下对应的合规文档弹窗。 */
+  function legalDocLink(key, label) {
+    return el(
+      'button',
+      { class: 'garage-legal__link', type: 'button', onClick: () => openLegalModal(key) },
+      label
     );
   }
 
-  /* 双备案号公示：工信部 ICP 备案号（链接 beian.miit.gov.cn）与公安联网备案号
-   *（链接公安部互联网站安全管理服务平台查询入口）均已公示，并列展示于页脚。
-   * 两者均为法规要求的公示节点，勿删。 */
-  legalFoot.appendChild(
+  /* 举报弹窗由独立模块 src/ui/reportModal.js 提供，导出 openReportModal(options)。
+   * 这里刻意用动态 import：顶部不做静态 import，避免与 community.js 对该模块的
+   * 引用形成构建期依赖顺序耦合；点击时才加载。加载失败（例如模块缺失）时回落到
+   * 社区守则弹窗——其中同样载明举报渠道与处理时限，保证入口始终可用。 */
+  /** 打开站内举报弹窗；加载失败时回落到社区守则。 */
+  function openReport() {
+    import('./reportModal.js')
+      .then((m) => m.openReportModal({}))
+      .catch(() => {
+        openLegalModal('guidelines');
+      });
+  }
+
+  // 第一组 · 站点
+  const siteLinks = [
+    ['about', '关于我们'],
+    ['contact', '联系方式'],
+    ['agreement', '用户协议'],
+    ['privacy', '隐私政策'],
+    ['guidelines', '社区内容守则'],
+    ['disclaimer', '免责声明'],
+    ['copyright', '版权保护投诉指引'],
+    ['moderation', '内容自审制度'],
+    ['minor', '未成年人保护说明'],
+  ];
+  const siteGroup = legalGroup(
+    '站点',
+    siteLinks.map(([key, label]) => legalDocLink(key, label))
+  );
+
+  // 第二组 · 举报与反馈
+  const reportGroup = legalGroup('举报与反馈', [
+    el('button', { class: 'garage-legal__link', type: 'button', onClick: openReport }, '内容反馈与举报'),
+    el(
+      'a',
+      {
+        class: 'garage-legal__link',
+        href: 'https://www.12377.cn/',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+      },
+      '违法和不良信息举报'
+    ),
+  ]);
+  reportGroup.appendChild(
+    el(
+      'p',
+      { class: 'garage-legal__note' },
+      '违法和不良信息举报：12377（中国互联网违法和不良信息举报中心，https://www.12377.cn/）'
+    )
+  );
+
+  // 第三组 · 主体与备案
+  const entityGroup = legalGroup('主体与备案', [
+    el('span', { class: 'garage-legal__plain' }, '运营主体：衡水玉桐进出口贸易有限公司'),
+    el('span', { class: 'garage-legal__plain' }, '统一社会信用代码：91131125MACUQD660J'),
+    // ICP 备案号：链接工业和信息化部备案管理系统，公示文案勿删
     el(
       'a',
       {
@@ -1266,9 +1333,8 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
         rel: 'noopener noreferrer',
       },
       '冀ICP备2026051099号-1'
-    )
-  );
-  legalFoot.appendChild(
+    ),
+    // 公安联网备案号：链接公安部互联网站安全管理服务平台查询入口，公示文案勿删
     el(
       'a',
       {
@@ -1278,8 +1344,15 @@ export function mountGarage({ onEnter, onLogin, onNewWheel, user: initialUser, m
         rel: 'noopener noreferrer',
       },
       '冀公网安备13112502001111号'
-    )
-  );
+    ),
+  ]);
+  const legalMeta = el('p', { class: 'garage-legal__meta' });
+  legalMeta.appendChild(document.createTextNode('举报邮箱：'));
+  legalMeta.appendChild(el('a', { href: 'mailto:legal@inspire-car.com' }, 'legal@inspire-car.com'));
+  legalMeta.appendChild(document.createTextNode('　·　© 2026 灵感改装 INSPIRE CAR 版权所有'));
+  entityGroup.appendChild(legalMeta);
+
+  legalFoot.append(siteGroup, reportGroup, entityGroup);
   root.appendChild(legalFoot);
 
   // 首页小灵已按用户要求移除；aiOrb 保持 null，后续可选链调用均为空操作。

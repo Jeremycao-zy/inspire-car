@@ -20,6 +20,8 @@ import { authFetch, isLoggedIn, currentUser } from '../auth.js';
 import { showAuthOverlay } from './auth.js';
 import { shrinkImage } from '../api/generate.js';
 import { openImageLightbox } from './imageLightbox.js';
+import { openLegalModal } from './legalModal.js';
+import { openReportModal } from './reportModal.js';
 
 /* ----------------------------- DOM 小工具 ----------------------------- */
 
@@ -48,6 +50,41 @@ function clear(node) {
 
 function setLoading(node, on) {
   node.classList.toggle('cm-loading', !!on);
+}
+
+/**
+ * 生成一个低调的「举报」小按钮（文字 + 静态 SVG 旗标）。
+ * 图标用 createElementNS 构建，不经过 innerHTML；点击阻止冒泡，
+ * 避免触发列表卡片自带的「打开详情」等行为。
+ * @param {string} className 按钮样式类
+ * @param {Object} options 透传给 openReportModal 的参数
+ * @returns {HTMLButtonElement}
+ */
+function reportButton(className, options) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M5 21V4m0 1h12l-2 4 2 4H5');
+  svg.appendChild(path);
+  const btn = el(
+    'button',
+    { class: className, type: 'button', title: '举报此内容', 'aria-label': '举报此内容' },
+    svg,
+    el('span', {}, '举报')
+  );
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openReportModal(options);
+  });
+  return btn;
 }
 
 /* ----------------------------- 文案 / 时间 ----------------------------- */
@@ -613,6 +650,14 @@ function createCommunityView({ mount, view } = {}) {
             )
           );
         }
+        /* 举报入口：与「删除」区分（灰色文字 + 旗标），任何登录状态都可见 */
+        metaChildren.push(
+          reportButton('cm-reply__report', {
+            targetType: 'reply',
+            targetId: r.id,
+            targetTitle: '回复内容',
+          })
+        );
         const replyItem = el(
           'div',
           { class: 'cm-reply' },
@@ -652,7 +697,22 @@ function createCommunityView({ mount, view } = {}) {
     const main = el(
       'div',
       { class: 'cm-detail__main' },
-      el('header', { class: 'cm-detail__header' }, titleEl, authorLine),
+      el(
+        'header',
+        { class: 'cm-detail__header' },
+        titleEl,
+        authorLine,
+        /* 举报入口：低调小按钮，独立于作者行，不动两栏布局 */
+        el(
+          'div',
+          { class: 'cm-detail__actions' },
+          reportButton('cm-detail__report', {
+            targetType: 'topic',
+            targetId: topic.id,
+            targetTitle: topic.title || '',
+          })
+        )
+      ),
       mediaBox,
       body,
       el('section', { class: 'cm-detail__replies' }, repliesTitle, repliesBox),
@@ -758,6 +818,26 @@ function createCommunityView({ mount, view } = {}) {
     );
 
     const errEl = el('div', { class: 'cm-modal__err' });
+
+    /* 发帖合规提示：只加提示与协议链接，不新增勾选框（避免改变发帖流程、增加流失） */
+    const legalHint = el(
+      'div',
+      { class: 'cm-post__legalhint' },
+      '发布即表示你已阅读并同意',
+      el('a', {
+        class: 'cm-post__legallink',
+        href: '#',
+        onclick: (e) => { e.preventDefault(); openLegalModal('agreement'); },
+      }, '《用户协议》'),
+      '与',
+      el('a', {
+        class: 'cm-post__legallink',
+        href: '#',
+        onclick: (e) => { e.preventDefault(); openLegalModal('guidelines'); },
+      }, '《社区内容守则》'),
+      ' · 请勿上传违法、侵权或涉未成年人有害内容'
+    );
+
     const submit = el('button', { class: 'cm-btn-primary' }, '发布');
 
     submit.addEventListener('click', async () => {
@@ -811,7 +891,7 @@ function createCommunityView({ mount, view } = {}) {
 
     const overlay = buildModal({
       title: '发帖',
-      bodyNodes: [titleInput, catSelect, bodyArea, mediaBox, locBox, errEl],
+      bodyNodes: [titleInput, catSelect, bodyArea, mediaBox, locBox, errEl, legalHint],
       footerNodes: [
         el('button', { class: 'cm-btn-ghost', onclick: () => overlay.remove() }, '取消'),
         submit,

@@ -7,7 +7,10 @@
  *   POST /api/bang                SSE：BANG 拆解（Hyper3D），把整车模型拆成多个部件
  *   GET  /api/asset/:name         取回生成好的 GLB
  *   POST /api/recognize           车型识别（视觉模型）
+ *   POST /api/forum/reports       公开举报工单（无需登录、可匿名，带 IP 限流与内容快照）
  *
+ * 管理员后台（/admin、/api/admin/*）在 handleRequest 最前面交给 admin.handleAdmin 拦截，
+ * 本文件不再新增任何 /admin 前缀路由。
  * 多引擎共存：
  *   - 配了 HUNYUAN3D_TOKEN（或 ~/.workbuddy/tokens/hunyuan3d）→ hunyuan 走 live
  *   - 配了 HYPER3D_API_KEY（或 ~/.workbuddy/tokens/hyper3d）→ hyper3d(Rodin/BANG) 走 live
@@ -47,6 +50,8 @@ import { handleClientError } from './clientErrors.mjs';
 import { probeEnginesCached } from './engineProbe.mjs';
 import { createStaticServer, sendFileCachable } from './static.mjs';
 import * as admin from './admin.mjs';
+// AI 生成合成内容元数据隐式标识（GB 45438-2025 附录 E）：仅用于服务端生成的文件
+import { embedGlbLabel } from './aiContentLabel.mjs';
 import {
   PAY_PLANS,
   PAY_EXTRAS,
@@ -225,6 +230,209 @@ async function authUid(req) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ------------------------- 账号处置门禁 / 公开举报 ------------------------- */
+
+/** 举报类型与对象类型白名单（合规工单分类） */
+const REPORT_TYPES = ['content', 'copyright', 'minor', 'other'];
+const REPORT_TARGET_TYPES = ['topic', 'reply', 'user', 'plan'];
+const REPORT_RATE_WINDOW_MS = 60 * 1000;
+const REPORT_RATE_MAX = 5;
+/** 同 IP 举报限流：ip -> { count, resetAt } */
+const reportRateMap = new Map();
+
+/**
+ * 同一 IP 60 秒内最多 5 条举报。计数在校验前完成，避免用大量非法请求绕过限流。
+ * @returns {boolean} true 表示放行
+ */
+function allowReport(ip) {
+  const now = Date.now();
+  const key = String(ip || 'unknown');
+  const entry = reportRateMap.get(key);
+  if (!entry || now >= entry.resetAt) {
+    if (reportRateMap.size > 5000) {
+      for (const [k, v] of reportRateMap) {
+        if (now >= v.resetAt) reportRateMap.delete(k);
+      }
+    }
+    reportRateMap.set(key, { count: 1, resetAt: now + REPORT_RATE_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= REPORT_RATE_MAX) return false;
+  entry.count += 1;
+  return true;
+}
+
+/**
+ * 账号状态门禁：封禁 / 受限用户不得发帖、回复、上传媒体。
+ * 仅对已登录 uid 生效；未登录仍由各接口原有的 401 分支处理。
+ * db.adminUserStatus 尚未就绪时降级放行，保证不影响原有发帖链路。
+ * @returns {Promise<boolean>} false 表示已写出 403 响应，调用方须立即 return
+ */
+async function enforceAccountStatus(req, res, uid) {
+  if (!uid) return true;
+  let st = null;
+  try {
+    st = await db.adminUserStatus(uid);
+  } catch {
+    return true;
+  }
+  const status = String((st && st.status) || 'active');
+  if (status === 'banned') {
+    sendJson(res, 403, { error: '账号已被封禁，如有异议可通过 legal@inspire-car.com 申诉' });
+    return false;
+  }
+  if (status === 'restricted') {
+    const until = st && st.statusUntil
+      ? `（限制至 ${String(st.statusUntil).slice(0, 19).replace('T', ' ')}）`
+      : '';
+    sendJson(res, 403, {
+      error: `账号功能受限中${until}，暂不能发布内容，如有异议可通过 legal@inspire-car.com 申诉`,
+    });
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 公开举报入口（合规要求举报渠道畅通，允许匿名，无需登录）。
+ * 成功后写 db.createReport（priority / slaDueAt 由 db 按 category 计算），
+ * 并落一条 report_created 审计；响应不回显 contact / evidence。
+ */
+async function handleForumReport(req, res) {
+  const ip = clientIpOf(req);
+  if (!allowReport(ip)) {
+    sendJson(res, 429, { error: '举报提交过于频繁，请稍后再试' });
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (e) {
+    sendJson(res, 400, { error: e.message });
+    return;
+  }
+  const data = body && typeof body === 'object' ? body : {};
+  const type = String(data.type || '').trim();
+  const targetType = String(data.targetType || '').trim();
+  const targetId = String(data.targetId == null ? '' : data.targetId).trim().slice(0, 128);
+  const category = String(data.category || '').trim().slice(0, 100);
+  const detail = String(data.detail || '').trim();
+  const contact = String(data.contact || '').trim();
+  const evidence = String(data.evidence || '').trim().slice(0, 2000);
+
+  if (!REPORT_TYPES.includes(type)) {
+    sendJson(res, 400, { error: 'type 必须为 content / copyright / minor / other' });
+    return;
+  }
+  if (!REPORT_TARGET_TYPES.includes(targetType)) {
+    sendJson(res, 400, { error: 'targetType 必须为 topic / reply / user / plan' });
+    return;
+  }
+  if (!targetId) {
+    sendJson(res, 400, { error: '缺少 targetId' });
+    return;
+  }
+  if (!detail || detail.length > 2000) {
+    sendJson(res, 400, { error: '举报详情必填且不得超过 2000 字' });
+    return;
+  }
+  if (contact.length > 200) {
+    sendJson(res, 400, { error: '联系方式不得超过 200 字' });
+    return;
+  }
+
+  /* 内容快照：被举报内容后续被删除 / 隐藏后仍可追溯。
+   * topic 走 db.getTopic；reply 在 db 提供 getReply 时一并校验，否则跳过（不阻断举报）。 */
+  let targetSnapshot = null;
+  try {
+    if (targetType === 'topic') {
+      const topic = await db.getTopic(targetId);
+      if (!topic) {
+        sendJson(res, 404, { error: '举报对象不存在' });
+        return;
+      }
+      targetSnapshot = {
+        title: String(topic.title || ''),
+        body: String(topic.body || ''),
+        username: String(topic.username || ''),
+        createdAt: String(topic.createdAt || ''),
+      };
+    } else if (targetType === 'reply' && typeof db.getReply === 'function') {
+      const reply = await db.getReply(targetId);
+      if (!reply) {
+        sendJson(res, 404, { error: '举报对象不存在' });
+        return;
+      }
+      targetSnapshot = {
+        title: '',
+        body: String(reply.body || ''),
+        username: String(reply.username || ''),
+        createdAt: String(reply.createdAt || ''),
+      };
+    }
+  } catch (e) {
+    sendJson(res, 400, { error: e.message });
+    return;
+  }
+
+  let reporterUid = null;
+  try {
+    reporterUid = await authUid(req);
+  } catch {
+    reporterUid = null;
+  }
+
+  let report;
+  try {
+    report = await db.createReport({
+      type,
+      targetType,
+      targetId,
+      targetSnapshot,
+      reporterUid,
+      contact,
+      category,
+      detail,
+      evidence,
+      status: 'pending',
+    });
+  } catch (e) {
+    sendJson(res, 400, { error: e.message });
+    return;
+  }
+
+  const info = report && typeof report === 'object' ? report : {};
+  try {
+    await db.appendAudit({
+      actor: 'anonymous',
+      action: 'report_created',
+      targetType: 'report',
+      targetId: String(info.id || ''),
+      reason: category || type,
+      basis: `type=${type};targetType=${targetType};targetId=${targetId}`,
+      before: null,
+      after: {
+        id: info.id || '',
+        reporterUid,
+        status: 'pending',
+        priority: info.priority || null,
+        slaDueAt: info.slaDueAt || null,
+      },
+      ip,
+    });
+  } catch {
+    /* 审计写失败不回滚已受理的举报，避免用户举报被吞 */
+  }
+
+  sendJson(res, 201, {
+    ok: true,
+    id: info.id || null,
+    slaDueAt: info.slaDueAt || null,
+    priority: info.priority || null,
+  });
+}
 
 /* ------------------------- SSE 生成流 ------------------------- */
 
@@ -543,6 +751,9 @@ async function handleGenerate(req, res) {
     const pad = (n) => String(n).padStart(2, '0');
     const ts = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
     const name = `${kind}-${ts}-${crypto.randomBytes(3).toString('hex')}.glb`;
+    // AI 生成合成内容隐式标识：写入 asset.extras.AIGC。此函数永不抛异常，
+    // 非法 GLB 会原样返回，绝不影响已经生成成功的模型。
+    buf = (await embedGlbLabel(buf)).buffer;
     await fsp.writeFile(path.join(CACHE_DIR, name), buf);
 
     // 写历史索引 + 额度计数（仅成功生成计入消耗）
@@ -802,6 +1013,9 @@ async function runHyper3D({ kind, images, body, taskTitle, emit, fail, isClosed 
     const pad = (n) => String(n).padStart(2, '0');
     const ts = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
     const name = `${kind}-${ts}-${crypto.randomBytes(3).toString('hex')}.glb`;
+    // AI 生成合成内容隐式标识：重写 glb.buffer，使紧随其后的落盘、落库、
+    // 历史索引字节数全部基于同一份已打标 Buffer。
+    glb.buffer = (await embedGlbLabel(glb.buffer)).buffer;
     await fsp.writeFile(path.join(CACHE_DIR, name), glb.buffer);
     // SQL 模式落库（回源缓存）。失败只告警——生成已成功，绝不能因落库问题判失败
     await db.saveModel(name, glb.buffer).catch((e) => console.warn('[model] 整车落库失败（已跳过）：', e.message));
@@ -1062,6 +1276,8 @@ async function runFal3D({ kind, images, body, taskTitle, emit, fail, isClosed })
     const ts = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
     const ext = (body.geometryFileFormat || 'glb') === 'obj' ? '.obj' : '.glb';
     const name = `${kind}-${ts}-${crypto.randomBytes(3).toString('hex')}${ext}`;
+    // 只有 GLB 才能写入 glTF 的 asset.extras.AIGC；.obj 不属于本模块支持格式。
+    if (ext === '.glb') buf = (await embedGlbLabel(buf)).buffer;
     await fsp.writeFile(path.join(CACHE_DIR, name), buf);
 
     const usage = bumpUsage();
@@ -1151,6 +1367,9 @@ async function resolveBangModel(modelUrl) {
 async function writeBangPart(buffer, parent, index, hash, ext = '.glb') {
   const name = `bang-${parent}-${index}-${hash}${ext}`;
   await fsp.mkdir(CACHE_DIR, { recursive: true });
+  // BANG 拆解部件同样是 AI 生成内容：落盘与下方 db.saveModel 共用已打标 Buffer。
+  // 非 GLB 部件（ext !== '.glb'）跳过，避免破坏其它二进制格式。
+  if (ext === '.glb') buffer = (await embedGlbLabel(buffer)).buffer;
   await fsp.writeFile(path.join(CACHE_DIR, name), buffer);
   /* 落库（与整车模型同一条路，见上方 db.saveModel）：
    * Railway 容器文件系统是临时的，重新部署会清空 .cache/models。
@@ -1573,6 +1792,8 @@ async function handleForumMediaUpload(req, res) {
     sendJson(res, 401, { error: '请先登录' });
     return;
   }
+  // 处置生效门禁：封禁 / 受限账号不得上传论坛媒体（在写盘之前）
+  if (!(await enforceAccountStatus(req, res, uid))) return;
   let body;
   try {
     body = await readJsonBody(req);
@@ -2878,6 +3099,8 @@ async function handleRequest(req, res) {
         sendJson(res, 401, { error: '请先登录' });
         return;
       }
+      // 处置生效门禁：封禁 / 受限账号不得发帖（在写库之前）
+      if (!(await enforceAccountStatus(req, res, uid))) return;
       let body;
       try {
         body = await readJsonBody(req);
@@ -2929,6 +3152,8 @@ async function handleRequest(req, res) {
         sendJson(res, 401, { error: '请先登录' });
         return;
       }
+      // 处置生效门禁：封禁 / 受限账号不得回复（在写库之前）
+      if (!(await enforceAccountStatus(req, res, uid))) return;
       let body;
       try {
         body = await readJsonBody(req);
@@ -2953,6 +3178,16 @@ async function handleRequest(req, res) {
     } catch (e) {
       const code = /不存在/.test(e.message) ? 404 : 400;
       sendJson(res, code, { error: e.message });
+    }
+    return;
+  }
+
+  /* ---- 论坛：公开举报（无需登录，允许匿名，合规要求举报渠道畅通） ---- */
+  if (u.pathname === '/api/forum/reports' && req.method === 'POST') {
+    try {
+      await handleForumReport(req, res);
+    } catch (e) {
+      sendJson(res, 400, { error: e.message });
     }
     return;
   }

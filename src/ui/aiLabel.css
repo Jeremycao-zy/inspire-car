@@ -1,0 +1,126 @@
+/* ==========================================================================
+   aiLabel.css — AI 生成合成内容显式标识
+   --------------------------------------------------------------------------
+   设计约束：
+     · 低调但清晰：小圆角胶囊、10~11px、半透明底 + 细描边 + 轻阴影，
+       落在图片 / 3D 画布上仍能读清，且不遮挡模型主体（只占角上一小块）。
+     · 深浅主题：深色主题「半透明深底浅字」，浅色主题用 :root[data-theme='light']
+       前缀翻成「深字浅底」，特异性 0,2,x 足以覆盖基础规则（与 theme.css 同口径）。
+     · 绝对定位在宿主右上角：#stage 的左下是 HUD、右下是品牌水印，右上空缺。
+     · pointer-events:auto + cursor:help：保留 title 的法规说明浮层；
+       标识体积极小，不影响画布拖拽的主体区域。
+     · 移动端：收紧偏移与字号、限制 max-width，绝不横向溢出。
+     · 尊重 prefers-reduced-motion：关闭过渡动画。
+   ========================================================================== */
+
+.ai-label {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 12;
+
+  box-sizing: border-box;
+  max-width: calc(100% - 24px);
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  overflow: hidden;
+
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 16, 22, 0.68);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+
+  color: rgba(255, 255, 255, 0.94);
+  font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+
+  pointer-events: auto;
+  cursor: help;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+/* 紧凑变体：面板标题栏 / 上传结果区这类空间紧张的位置 */
+.ai-label--compact {
+  padding: 2px 7px;
+  font-size: 10px;
+}
+
+/* 行内变体：作为普通流内元素排在标题栏 / 状态区，不做绝对定位、不改宿主定位 */
+.ai-label--inline {
+  position: static;
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 6px 0 0;
+  white-space: normal;
+  vertical-align: middle;
+}
+
+/* 浅色主题：深字浅底，保证在浅色画布 / 白色面板上都可读 */
+:root[data-theme='light'] .ai-label {
+  color: #1a1b20;
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(26, 27, 32, 0.26);
+  box-shadow: 0 2px 10px rgba(26, 27, 32, 0.16);
+}
+
+/* ---- 与各业务面板的贴合（不修改对方 CSS，样式集中在本文件） ---- */
+
+/* copilot 面板标题栏下的一行固定提示：面板级一次，不给每条消息堆标识 */
+.ai-label.cop-ai-notice {
+  margin: 8px 12px 0;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+/* 改装合规提示卡里追加的「AI 生成内容标识说明」条目 */
+.compliance-point--ai {
+  color: #cbd8e6;
+}
+.compliance-point--ai::before {
+  content: 'ℹ️';
+}
+:root[data-theme='light'] .compliance-point--ai {
+  color: #4a505c;
+}
+
+/* 首页 3D 车模预览：右上角，避开左上角的 hero badge 与底部导航图标条 */
+.garage-hero__preview > .ai-label {
+  top: 12px;
+  right: 14px;
+  z-index: 3;
+}
+
+@media (max-width: 720px) {
+  .ai-label {
+    top: 8px;
+    right: 8px;
+    max-width: calc(100% - 16px);
+    padding: 2px 7px;
+    font-size: 10px;
+  }
+  .ai-label--inline {
+    font-size: 10px;
+  }
+  .garage-hero__preview > .ai-label {
+    top: 8px;
+    right: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-label {
+    transition: none;
+  }
+}

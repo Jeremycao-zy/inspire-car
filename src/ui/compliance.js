@@ -11,6 +11,7 @@
 
 import './compliance.css';
 import { openLegalModal } from './legalModal.js';
+import { AI_COMPLIANCE_NOTE } from './aiLabel.js';
 
 // 改装类别合规表（依据《机动车登记规定》公安部 164 号令，详见用户协议第七章）
 export const MOD_COMPLIANCE = {
@@ -160,6 +161,13 @@ export function showComplianceCard(plan, ctx = {}) {
     li.textContent = pt.text;
     list.appendChild(li);
   }
+  // AI 生成内容标识说明：本方案由 AI 生成、仅供设计参考、不构成施工依据，
+  // 且显式标识不得去除或隐匿。纯文本 textContent，沿用提示卡现有渲染方式。
+  // 不写任何尚未取得的备案号 / 资质号（虚假公示有法律风险）。
+  const aiLi = document.createElement('li');
+  aiLi.className = 'compliance-point compliance-point--ai';
+  aiLi.textContent = AI_COMPLIANCE_NOTE;
+  list.appendChild(aiLi);
   body.appendChild(list);
 
   // 法定红线速览

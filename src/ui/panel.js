@@ -21,6 +21,7 @@ import { createClearanceReport } from './clearanceReport.js';
 import { renderMyWheels } from './myWheels.js';
 import { buildWheelStudio } from './wheelStudio.js';
 import { mountThemeToggle } from './theme.js';
+import { mountAiLabel } from './aiLabel.js';
 import {
   onQuotaChange,
   refreshQuota,
@@ -385,6 +386,9 @@ function makeUploader({ title, hint, onFiles, recognition = true, guide = null }
     setStatus(text, tone = '') {
       status.textContent = text;
       status.className = `upload-status ${tone}`;
+      // 生成成功（tone === 'ok'）即结果展示区出现 AI 生成内容：补一枚显式标识。
+      // 行内紧凑变体，不遮挡上传区控件；mountAiLabel 幂等，重复生成不会堆第二枚。
+      if (tone === 'ok') mountAiLabel(status.parentNode || zone, { compact: true, inline: true });
     },
     setProgress(p) {
       bar.style.display = p > 0 && p < 1 ? 'block' : 'none';

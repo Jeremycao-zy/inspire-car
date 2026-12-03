@@ -42,6 +42,7 @@ import { mountPhotoGuide } from './ui/photoGuide.js';
 import { recordGeneratedWheel, renderMyWheels } from './ui/myWheels.js';
 import { addWheel } from './api/wheels.js';
 import { showComplianceCard } from './ui/compliance.js';
+import { startAiLabelObserver, ensureAiLabels } from './ui/aiLabel.js';
 import { fetchMe, consumeOAuthCallback } from './auth.js';
 import { showAuthOverlay } from './ui/auth.js';
 import { initTheme } from './ui/theme.js';
@@ -796,6 +797,13 @@ mountBrandAll({ stage, overlay });
 // index.head 内联脚本已在首绘前定好 data-theme；这里补运行时监听（系统偏好变化）
 // 与 favicon 联动。切换按钮挂在车库 header 与工作室 panel-head。
 initTheme();
+
+/* -------------------- AI 生成内容显式标识 --------------------
+ * 法规要求：生成合成内容的展示位置要有显著显式标识，交互界面也要提示用户。
+ * 这里只给「承载 AI 生成 3D 模型的主容器」写一个 DOM 属性并启动补挂观察器，
+ * 不触碰 3D 渲染循环 / WebGL 上下文释放链路（iOS Safari 对该链路很敏感）。 */
+stage?.setAttribute('data-ai-generated', 'true');
+startAiLabelObserver();
 
 /* ---------------------------- App ---------------------------- */
 
@@ -3012,6 +3020,11 @@ function mountGarageEntry(user) {
       enterTuner(plan);
     },
   });
+  // 首页 3D 车模预览同样是 AI 生成内容的展示区。mountGarage() 会清空并重建
+  // #garage，所以每次挂载后都要重新打标，由观察器把标识补上。
+  const heroPreview = document.querySelector('#garage .garage-hero__preview');
+  heroPreview?.setAttribute('data-ai-generated', 'true');
+  ensureAiLabels();
   // 挂载后检查是否有被页面回收中断的在途生成，给出续等入口
   checkPendingGenerateOnBoot();
 }
